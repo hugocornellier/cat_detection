@@ -43,6 +43,63 @@ jobs:
         env:
           CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
+  integration-web:
+    name: Model loading Web (stable)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      # The model-loading unit tests compiled by dart2js, against the web
+      # model cache (Cache Storage).
+      - name: Run model loading unit tests in headless Chrome
+        timeout-minutes: 15
+        run: >-
+          flutter test --platform chrome
+          test/model_loading/
+          test/cat_detection_models_test.dart
+
+      - name: Install web harness dependencies
+        working-directory: test_harness/model_loading_web
+        run: flutter pub get
+
+      # Mode B with the real command: bundle one chosen file (an
+      # animal_detection file, which CatModels covers). `dart run` first runs
+      # the dartcv4 native build hook (OpenCV), 4 to 6 minutes cold on Linux.
+      - name: Bundle one model (--models)
+        working-directory: test_harness/model_loading_web
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run cat_detection:download_models --models superanimal_ssdlite_float16.tflite
+          test "$(ls assets/cat_detection/models/*.tflite)" = "assets/cat_detection/models/superanimal_ssdlite_float16.tflite"
+
+      # The detector needs FFI, so the example cannot run on the web; this
+      # harness drives every model-loading mode and error in a real Chrome,
+      # including downloads from raw.githubusercontent.com and Hugging Face
+      # (which proves both send CORS). Profile mode: the integration binding
+      # force-enables semantics and debug builds trip a framework assert.
+      # ubuntu-latest preinstalls a version-matched chromedriver.
+      - name: Run model loading web integration test (chromedriver)
+        working-directory: test_harness/model_loading_web
+        timeout-minutes: 20
+        run: |
+          "$CHROMEWEBDRIVER/chromedriver" --port=4444 &
+          sleep 3
+          flutter drive --profile \
+            --driver=test_driver/integration_test.dart \
+            --target=integration_test/model_loading_web_test.dart \
+            -d web-server --browser-name=chrome \
+            || { cat build/integration_response_data.json || true; exit 1; }
+
   integration-macos:
     name: Integration macOS (${{ matrix.flutter-channel }})
     runs-on: macos-15
@@ -74,6 +131,42 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # Cache the dartcv4 native build (OpenCV) as the Linux and Windows jobs do:
+      # `dart run` runs its build hook, about 9 minutes cold on macos-15.
+      - name: Read the resolved dartcv4 version
+        id: dartcv4
+        shell: bash
+        run: |
+          version=$(awk '/^  dartcv4:/{f=1} f && /version:/{gsub(/"/, "", $2); print $2; exit}' example/pubspec.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache opencv_dart native build
+        uses: actions/cache@v6
+        with:
+          path: example/.dart_tool/hooks_runner/shared
+          key: opencv-native-macos-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
+          restore-keys: opencv-native-macos-dartcv4-${{ steps.dartcv4.outputs.version }}-
+
+      - name: Cache model files
+        uses: actions/cache@v6
+        with:
+          path: example/assets/cat_detection/models
+          key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
+
+      # The package ships no model files. Mode A: with no flags the command
+      # scans example/lib for the API it uses and bundles those models (all six
+      # here: the example uses every mode and both pose models). Files already
+      # present with the right SHA-256 are skipped. `dart run` first runs the
+      # dartcv4 native build hook (OpenCV), which takes minutes when cold.
+      - name: Download models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run cat_detection:download_models
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+
       # Due to a Flutter macOS test runner bug, tests must be run one file
       # at a time with a process kill between runs. Running them together
       # causes "Failed to foreground app" / "Error waiting for a debug
@@ -84,6 +177,7 @@ jobs:
           set -e
           TEST_FILES=(
             cat_detector_integration_test.dart
+            model_loading_integration_test.dart
           )
           FAILED=()
           for f in "${TEST_FILES[@]}"; do
@@ -143,6 +237,42 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      # Cache the dartcv4 native build (OpenCV) as the Linux and Windows jobs do:
+      # `dart run` runs its build hook, about 9 minutes cold on macos-15.
+      - name: Read the resolved dartcv4 version
+        id: dartcv4
+        shell: bash
+        run: |
+          version=$(awk '/^  dartcv4:/{f=1} f && /version:/{gsub(/"/, "", $2); print $2; exit}' example/pubspec.lock)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache opencv_dart native build
+        uses: actions/cache@v6
+        with:
+          path: example/.dart_tool/hooks_runner/shared
+          key: opencv-native-macos-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
+          restore-keys: opencv-native-macos-dartcv4-${{ steps.dartcv4.outputs.version }}-
+
+      - name: Cache model files
+        uses: actions/cache@v6
+        with:
+          path: example/assets/cat_detection/models
+          key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
+
+      # The package ships no model files. Mode A: with no flags the command
+      # scans example/lib for the API it uses and bundles those models (all six
+      # here: the example uses every mode and both pose models). Files already
+      # present with the right SHA-256 are skipped. `dart run` first runs the
+      # dartcv4 native build hook (OpenCV), which takes minutes when cold.
+      - name: Download models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run cat_detection:download_models
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+
       - name: Boot iOS simulator
         run: |
           UDID=$(xcrun simctl list devices available --json | python3 -c "
@@ -164,12 +294,13 @@ jobs:
           attempt_timeout=2400
           max=5
           poll=5
+          for test_file in cat_detector_integration_test.dart model_loading_integration_test.dart; do
           ok=0
           for attempt in $(seq 1 "$max"); do
-            log="$RUNNER_TEMP/ios-attempt-$attempt.log"
+            log="$RUNNER_TEMP/ios-${test_file%.dart}-attempt-$attempt.log"
             rm -f "$log"
-            echo "::group::iOS integration tests (attempt $attempt/$max)"
-            flutter test integration_test/cat_detector_integration_test.dart \
+            echo "::group::iOS $test_file (attempt $attempt/$max)"
+            flutter test "integration_test/$test_file" \
               -d "$SIMULATOR_UDID" --timeout 600s > "$log" 2>&1 &
             pid=$!
             verdict=""
@@ -197,7 +328,8 @@ jobs:
               xcrun simctl bootstatus "$SIMULATOR_UDID" -b
             fi
           done
-          if [ "$ok" -ne 1 ]; then echo "::error::iOS integration tests failed after $max attempts"; exit 1; fi
+          if [ "$ok" -ne 1 ]; then echo "::error::iOS $test_file failed after $max attempts"; exit 1; fi
+          done
 
   integration-android:
     name: Integration Android (${{ matrix.flutter-channel }})
@@ -234,11 +366,63 @@ jobs:
         run: flutter pub get
         working-directory: example
 
+      - name: Cache model files
+        uses: actions/cache@v6
+        with:
+          path: example/assets/cat_detection/models
+          key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
+
+      # The package ships no model files. Mode A: with no flags the command
+      # scans example/lib for the API it uses and bundles those models (all six
+      # here: the example uses every mode and both pose models). Files already
+      # present with the right SHA-256 are skipped. `dart run` first runs the
+      # dartcv4 native build hook (OpenCV), which takes minutes when cold.
+      - name: Download models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run cat_detection:download_models
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+
+      # A corrupt NDK download ("Error reading Zip content") fails the Gradle
+      # build inside the emulator step. Install the NDK first with sdkmanager,
+      # 3 tries, purging a broken download between them: flutter_litert's
+      # scripts/android_sdk_packages.sh. The NDK version is the Flutter SDK's
+      # default (example/android/app/build.gradle.kts uses flutter.ndkVersion).
+      # Not a pre-build of the APK: that let the test start about 45 s after
+      # boot, and 4 of 10 jobs then froze mid-suite (no Dart timeout fired);
+      # with the APK built inside the emulator step, 19 of 19 ran clean.
+      - name: Install the Android NDK (3 tries)
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -u
+          ndk=$(sed -n 's/.*val ndkVersion: String = "\(.*\)".*/\1/p' "$FLUTTER_ROOT/packages/flutter_tools/gradle/src/main/kotlin/FlutterExtension.kt")
+          test -n "$ndk"
+          package="ndk;$ndk"
+          sdk=$ANDROID_HOME
+          sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          dir="$sdk/ndk/$ndk"
+          try=1
+          until "$sdkmanager" --install "$package" --channel=0 > /dev/null && [ -e "$dir/package.xml" ]; do
+            if [ "$try" -ge 3 ]; then
+              echo "::error::the Android SDK package $package could not be downloaded in $try tries"
+              exit 1
+            fi
+            echo "::warning::the download of the Android SDK package $package broke off (try $try), downloading it again"
+            rm -rf "$dir" "$sdk"/.temp
+            try=$((try + 1))
+            sleep 10
+          done
+          echo "Android SDK package $package is installed"
 
       - name: Run integration tests on Android emulator (attempt 1)
         id: android1
@@ -356,6 +540,25 @@ jobs:
           key: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-linux-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      - name: Cache model files
+        uses: actions/cache@v6
+        with:
+          path: example/assets/cat_detection/models
+          key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
+
+      # The package ships no model files. Mode A: with no flags the command
+      # scans example/lib for the API it uses and bundles those models (all six
+      # here: the example uses every mode and both pose models). Files already
+      # present with the right SHA-256 are skipped. `dart run` first runs the
+      # dartcv4 native build hook (OpenCV), which takes minutes when cold.
+      - name: Download models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run cat_detection:download_models
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+
       # Linux has the same "Error waiting for a debug connection" bug as
       # macOS/Windows when running multiple test files together. Run sequentially.
       - name: Run integration tests (sequential, one file at a time)
@@ -364,6 +567,7 @@ jobs:
           set -e
           TEST_FILES=(
             cat_detector_integration_test.dart
+            model_loading_integration_test.dart
           )
           FAILED=()
           for f in "${TEST_FILES[@]}"; do
@@ -433,6 +637,25 @@ jobs:
           key: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-${{ hashFiles('example/pubspec.yaml') }}
           restore-keys: opencv-native-windows-dartcv4-${{ steps.dartcv4.outputs.version }}-
 
+      - name: Cache model files
+        uses: actions/cache@v6
+        with:
+          path: example/assets/cat_detection/models
+          key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
+
+      # The package ships no model files. Mode A: with no flags the command
+      # scans example/lib for the API it uses and bundles those models (all six
+      # here: the example uses every mode and both pose models). Files already
+      # present with the right SHA-256 are skipped. `dart run` first runs the
+      # dartcv4 native build hook (OpenCV), which takes minutes when cold.
+      - name: Download models (mode A, auto)
+        working-directory: example
+        shell: bash
+        timeout-minutes: 30
+        run: |
+          dart run cat_detection:download_models
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+
       # Windows has the same "Error waiting for a debug connection" bug as
       # macOS when running multiple test files together. Run sequentially.
       - name: Run integration tests (sequential, one file at a time)
@@ -442,6 +665,7 @@ jobs:
           set -e
           TEST_FILES=(
             cat_detector_integration_test.dart
+            model_loading_integration_test.dart
           )
           FAILED=()
           for f in "${TEST_FILES[@]}"; do

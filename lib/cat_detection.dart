@@ -8,8 +8,10 @@
 /// ```dart
 /// import 'package:cat_detection/cat_detection.dart';
 ///
+/// // First, in the app folder: dart run cat_detection:download_models
+/// // (bundles the model files your code uses; see the README).
 /// final detector = CatDetector(mode: CatDetectionMode.full);
-/// await detector.initialize();
+/// await detector.initialize(); // = models: CatModels.bundled()
 ///
 /// final cats = await detector.detect(imageBytes);
 /// for (final cat in cats) {
@@ -34,6 +36,10 @@
 /// - [CatFace]: Detected cat face with bounding box and landmarks
 /// - [CatLandmark]: Single face keypoint with 2D coordinates
 /// - [BoundingBox]: Axis-aligned rectangle in pixel coordinates
+/// - [CatModels]: where the model files come from (bundled, downloaded at
+///   run time, both, or your own loader), including the animal_detection
+///   files of the body modes
+/// - [CatModelException]: a model file could not be loaded, and why
 ///
 /// **Detection Modes:**
 /// - [CatDetectionMode.full]: SSD body detection + species + body pose + face landmarks
@@ -41,11 +47,14 @@
 /// - [CatDetectionMode.faceOnly]: Face localizer + face landmarks, no SSD stage
 ///
 /// **Pose Model Variants:**
-/// - [AnimalPoseModel.rtmpose]: RTMPose-S (11.6MB, bundled). Fast SimCC-based decoder.
-/// - [AnimalPoseModel.hrnet]: HRNet-w32 (54.6MB, downloaded on demand). Most accurate.
+/// - [AnimalPoseModel.rtmpose]: RTMPose-S (12.2MB). Fast SimCC-based decoder.
+/// - [AnimalPoseModel.hrnet]: HRNet-w32 (57.3MB). Most accurate.
 ///
 /// **Face Landmark Model Variants:**
-/// - [CatLandmarkModel.full]: Single model at 384px input resolution (11MB, bundled)
+/// - [CatLandmarkModel.full]: Single model at 384px input resolution (11.5MB)
+///
+/// **Licence:** the model files are for non-commercial use only (the cat face
+/// models are CC BY-NC 4.0, the body models are SuperAnimal). See the README.
 ///
 /// **Skeleton Connections:**
 /// - [catLandmarkConnections]: Face landmark skeleton edges (CatFLW 48-landmark topology)
@@ -54,6 +63,7 @@ library;
 
 export 'src/types.dart';
 export 'src/cat_detector.dart' show CatDetector;
+export 'src/model_loading/cat_detection_model_loading.dart';
 
 // Re-export everything from animal_detection that consumers need
 export 'package:animal_detection/animal_detection.dart'
@@ -68,7 +78,6 @@ export 'package:animal_detection/animal_detection.dart'
         Point,
         CropMetadata,
         animalPoseConnections,
-        ModelDownloader,
         PerformanceMode,
         PerformanceConfig,
         Accelerator,

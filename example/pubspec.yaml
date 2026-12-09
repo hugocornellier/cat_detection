@@ -33,6 +33,8 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   integration_test:
     sdk: flutter
+  crypto: ^3.0.6
+  http: ^1.3.0
 
 hooks:
   user_defines:
@@ -50,3 +52,5 @@ flutter:
   uses-material-design: true
   assets:
     - integration_test/test_images/
+    # Filled by `dart run cat_detection:download_models` (see README).
+    - assets/cat_detection/models/

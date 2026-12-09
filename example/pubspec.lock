@@ -4,11 +4,12 @@ packages:
   animal_detection:
     dependency: transitive
     description:
-      name: animal_detection
-      sha256: "6176a1416f92d8115db29a3e0058c687049b63288f871c3348886f68c9552293"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.2.0"
+      path: "."
+      ref: "7e85ba9938a40c9175ce1704c9136eb8a93ce1d2"
+      resolved-ref: "7e85ba9938a40c9175ce1704c9136eb8a93ce1d2"
+      url: "https://github.com/hugocornellier/animal_detection.git"
+    source: git
+    version: "5.0.0"
   args:
     dependency: transitive
     description:
@@ -87,7 +88,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "4.2.0"
+    version: "5.0.0"
   change_case:
     dependency: transitive
     description:
@@ -137,7 +138,7 @@ packages:
     source: hosted
     version: "0.3.5+2"
   crypto:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: crypto
       sha256: c8ea0233063ba03258fbcf2ca4d6dadfefe14f02fab57702265467a19f27fadf
@@ -322,7 +323,7 @@ packages:
     source: hosted
     version: "0.15.6"
   http:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: http
       sha256: "87721a4a50b19c7f1d49001e51409bddc46303966ce89a65af4f4e6004896412"

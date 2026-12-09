@@ -13,7 +13,9 @@
 
 On-device cat detection using TFLite models. Detects cats in images with breed identification, body pose estimation, face localization, and 48-point facial landmarks.
 
-## Features 
+> **Non-commercial use only.** The cat face models of this package are licensed [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), as the CatFLW dataset authors asked, and the body detection and pose models it uses from [animal_detection](https://pub.dev/packages/animal_detection) are the SuperAnimal models, licensed for academic, non-commercial use only. The Dart code is MIT, but every detection mode runs at least one of these models, so this package cannot be used in a commercial product. For commercial use of the cat face models, contact the CatFLW authors at the Tech4Animals Lab, University of Haifa. See [Model sources and licences](#model-sources-and-licences).
+
+## Features
 
 - Cat body detection with bounding box (SSD-based)
 - Breed identification with confidence score
@@ -24,11 +26,18 @@ On-device cat detection using TFLite models. Detects cats in images with breed i
 
 ## Quick Start
 
+Bundle the models your code uses (once, and again when that changes), from
+your app's root folder:
+
+```bash
+dart run cat_detection:download_models
+```
+
 ```dart
 import 'package:cat_detection/cat_detection.dart';
 
 final detector = CatDetector(mode: CatDetectionMode.full);
-await detector.initialize();
+await detector.initialize(); // = models: CatModels.bundled()
 
 final cats = await detector.detect(imageBytes);
 for (final cat in cats) {
@@ -40,6 +49,175 @@ for (final cat in cats) {
 }
 
 await detector.dispose();
+```
+
+## Getting the models
+
+The package ships no model files. By default your app bundles the models it
+uses at build time, and `initialize()` reads them from the app's assets with no
+network at runtime. Runtime downloads are opt-in. One class, `CatModels`, and
+one command, `dart run cat_detection:download_models`, cover every file,
+including the animal_detection files the body modes run.
+
+| File | Size | Needed for | Weights licence |
+|------|------|------------|-----------------|
+| `cat_face_localizer.tflite` | 17.2 MB | face box (`full`, `faceOnly`) | CC BY-NC 4.0 (non-commercial) |
+| `cat_face_landmarks_full.tflite` | 11.5 MB | 48 face landmarks (`full`, `faceOnly`) | CC BY-NC 4.0 (non-commercial) |
+| `superanimal_ssdlite_float16.tflite` | 4.5 MB | body detector (`full`, `poseOnly`) | academic non-commercial (SuperAnimal) |
+| `species_classifier_float16.tflite` | 6.3 MB | species and breed (`full`, `poseOnly`) | BSD-3-Clause via torchvision (ImageNet caveat) |
+| `superanimal_rtmpose_s_float16.tflite` | 12.2 MB | body pose, `AnimalPoseModel.rtmpose` (the default) | academic non-commercial (SuperAnimal) |
+| `superanimal_hrnet_w32_float16.tflite` | 57.3 MB | body pose, `AnimalPoseModel.hrnet` | academic non-commercial (SuperAnimal) |
+
+`initialize()` loads only what the detector's configuration needs: the two
+face models in `full` and `faceOnly` modes, plus the body detector, the
+classifier and the one pose model you pick in `full` and `poseOnly` modes.
+`CatDetector.modelFilesFor(mode: ..., poseModel: ...)` returns that list, and
+`dart run cat_detection:download_models --list` prints the table with SHA-256
+sums. See [Model sources and licences](#model-sources-and-licences) before
+shipping any of them. The species mapping (`species_mapping.json`) is small
+data and stays inside the package.
+
+The cat face models come from this package's
+[`models-v1` release](https://github.com/hugocornellier/cat_detection/releases/tag/models-v1),
+with [Hugging Face](https://huggingface.co/hugocornellier/cat_detection-models)
+as a backup host; the animal_detection files come from
+[animal_detection's `models-v1` release](https://github.com/hugocornellier/animal_detection/releases/tag/models-v1)
+(the classifier also from its Hugging Face mirror). Every file is checked
+against its SHA-256, whichever host served it.
+
+**A. Bundled, chosen for you (the default)**
+
+From your app's root folder:
+
+```bash
+dart run cat_detection:download_models
+```
+
+The command scans your `lib/` for the cat_detection API you use
+(`CatDetector`, `CatDetectionMode.faceOnly`, `AnimalPoseModel.hrnet`, ...),
+prints what it found and why, downloads only those files into
+`assets/cat_detection/models/` and adds that folder to your `pubspec.yaml`
+assets (`--no-pubspec` to skip). When a choice is not a constant (for example
+`mode: userChoice`), it bundles every model that choice could need. Then:
+
+```dart
+final detector = CatDetector();
+await detector.initialize(); // = models: CatModels.bundled()
+```
+
+Run the command again whenever you change which models your code uses.
+
+**B. Bundled, chosen by you**
+
+```bash
+# faceOnly mode needs only the two face models:
+dart run cat_detection:download_models --models cat_face_localizer.tflite,cat_face_landmarks_full.tflite
+# or every file:
+dart run cat_detection:download_models --all
+```
+
+The runtime code is the same as A. Asking for a model that was not bundled
+throws a `CatModelException` with reason `notBundled`, whose message gives
+the exact command and `pubspec.yaml` line that add it.
+
+**C. Downloaded at runtime**
+
+No build step. The files are downloaded on first use (or when you call
+`download`), checked and cached in the app's support folder:
+
+```dart
+final models = CatModels.download();
+final files = CatDetector.modelFilesFor(mode: CatDetectionMode.full);
+if ((await models.missing(files)).isNotEmpty) {
+  await models.download(files, onProgress: (p) {
+    print('${p.file}: ${(p.fraction * 100).round()}%'); // reaches 1.0
+  });
+}
+final detector = CatDetector(mode: CatDetectionMode.full);
+await detector.initialize(models: models);
+// models.isAvailable(file), models.remove(file), models.clearCache()
+```
+
+Each host gets 3 attempts (backoff 1 s, 2 s, 4 s) for network errors,
+timeouts, HTTP 408, 429 and 5xx and wrong bytes; a 403 or 404 moves to the
+next host at once. `hosts:` replaces the default hosts; spread
+`CatModels.defaultHosts` to keep them as fallbacks:
+
+```dart
+CatModels.download(
+  hosts: ['https://models.example.com/cat', ...CatModels.defaultHosts],
+  attemptsPerHost: 3,
+  timeout: const Duration(seconds: 30),
+);
+```
+
+A host is a base URL; the file name is appended to it. Your own host can serve
+any subset of the files: the SHA-256 check makes every host safe. A default
+host stands for its kind (GitHub, Hugging Face), so the animal_detection files
+still come from animal_detection's own release and mirror.
+
+**D. Some bundled, some downloaded, the rest excluded**
+
+Bundle the face models (the `--models` line of B), download the body models
+only if the user turns on body detection, and never fetch HRNet:
+
+```dart
+final models = CatModels.bundledThenDownload(
+  allowedModels: {
+    'superanimal_ssdlite_float16.tflite',
+    'species_classifier_float16.tflite',
+    'superanimal_rtmpose_s_float16.tflite',
+  },
+);
+final detector = CatDetector(mode: CatDetectionMode.full);
+await detector.initialize(models: models);
+```
+
+Bundled files are read from the assets; files in `allowedModels` are
+downloaded as in C. Anything else fails at once with reason `notAllowed`,
+without touching the network.
+
+**Your own source**
+
+```dart
+final models = CatModels.custom((file) => myStorage.read(file));
+await detector.initialize(models: models);
+```
+
+The function gets a file name from the table above and returns its bytes
+(your own server with authentication, an expansion file, ...).
+
+### Network notes for runtime downloads (C and D)
+
+- **Android:** release builds need
+  `<uses-permission android:name="android.permission.INTERNET"/>` in
+  `android/app/src/main/AndroidManifest.xml` (debug builds have it already).
+- **macOS:** a sandboxed app needs
+  `<key>com.apple.security.network.client</key><true/>` in both
+  `macos/Runner/DebugProfile.entitlements` and `Release.entitlements`.
+- **iOS, Linux, Windows:** nothing to add.
+- **Web:** the detector uses OpenCV through FFI and does not run on the web.
+  The model loading API does; there, hosts must send CORS headers, which the
+  web default hosts (`raw.githubusercontent.com` and Hugging Face) do.
+
+Without network access the download fails with a `CatModelException` whose
+first line sums up every attempt (for example `GitHub 3x offline; Hugging Face
+3x offline`) and then says what to fix. Bundle the models (A or B) for apps
+that must work offline.
+
+### Errors
+
+Every model loading failure is a `CatModelException` with the file, a
+`reason` (`notBundled`, `notAllowed`, `offline`, `timeout`, `notFound`,
+`httpError`, `checksumMismatch`, `cacheWriteFailed`), the attempts made, and
+a message that says what to do:
+
+```dart
+try {
+  await detector.initialize(models: CatModels.download());
+} on CatModelException catch (e) {
+  print('${e.file}: ${e.reason}');
+}
 ```
 
 ## Cat Face Landmarks (48-Point)
@@ -142,10 +320,17 @@ print('Size: $width x $height');
 
 ## Model Details
 
-| Model | Size | Input | Purpose |
-|-------|------|-------|---------|
-| Face localizer | 17 MB | 224x224 | Cat face detection and bounding box |
-| Landmark model (full) | 11 MB | 384x384 | 48-point facial landmark extraction |
+| Model | File | Size | Input | Purpose |
+|-------|------|------|-------|---------|
+| Face localizer | `cat_face_localizer.tflite` | 17.2 MB | 224x224 | Cat face detection and bounding box |
+| Landmark model (full) | `cat_face_landmarks_full.tflite` | 11.5 MB | 384x384 | 48-point facial landmark extraction |
+| Body detector (animal_detection) | `superanimal_ssdlite_float16.tflite` | 4.5 MB | 320x320 | Cat body box |
+| Species classifier (animal_detection) | `species_classifier_float16.tflite` | 6.3 MB | 224x224 | Species and breed |
+| Body pose, RTMPose-S (animal_detection) | `superanimal_rtmpose_s_float16.tflite` | 12.2 MB | 256x256 | 24 body keypoints (default) |
+| Body pose, HRNet-w32 (animal_detection) | `superanimal_hrnet_w32_float16.tflite` | 57.3 MB | 256x256 | 24 body keypoints (most accurate) |
+
+See [Getting the models](#getting-the-models) for how the files reach your
+app.
 
 ## Configuration Options
 
@@ -179,6 +364,7 @@ final detector = CatDetector(
 |------|----------|-------|
 | **full** | Body detection + breed ID + body pose + face landmarks | Standard |
 | **poseOnly** | Body detection + breed ID + body pose (no face) | Faster |
+| **faceOnly** | Face localization + face landmarks on the whole image (no body, no SuperAnimal models) | Fastest |
 
 ## Background Isolate Detection
 
@@ -207,7 +393,7 @@ await detector.dispose();
 ```
 
 Model bytes are transferred into the isolate with `TransferableTypedData`, so the
-~70MB of weights in the default configuration move without being copied.
+~52 MB of weights in the default configuration move without being copied.
 
 ## Requirements
 
@@ -343,37 +529,67 @@ terms.
 }
 ```
 
-## Weights and training code
+The body detector and pose models (`full` and `poseOnly` modes) are the
+SuperAnimal-Quadruped models of the Mathis Laboratory, used through
+[animal_detection](https://pub.dev/packages/animal_detection). Their licence
+asks you to cite:
 
-The models in this package are published separately, with the full training
-pipeline that produced them:
+```bibtex
+@article{ye2024superanimal,
+  title={SuperAnimal pretrained pose estimation models for behavioral analysis},
+  author={Ye, Shaokai and Filippova, Anastasiia and Lauer, Jessy and Schneider, Steffen and Vidal, Maxime and Qiu, Tian and Mathis, Alexander and Mathis, Mackenzie Weygandt},
+  journal={Nature Communications},
+  volume={15},
+  pages={5165},
+  year={2024},
+  doi={10.1038/s41467-024-48792-2}
+}
+```
 
-- **Weights:** [huggingface.co/hugocornellier/cat-face-landmarks](https://huggingface.co/hugocornellier/cat-face-landmarks)
-  also carries a higher-accuracy variant (3.27 NME_IOD against 3.48 for the
-  bundled one) that is too slow for phones but better suited to server-side use.
-- **Training code and experiment journal:**
-  [github.com/hugocornellier/cat-face-landmarks-training](https://github.com/hugocornellier/cat-face-landmarks-training)
+The species classifier is a conversion of torchvision's
+`MobileNet_V3_Small_Weights.IMAGENET1K_V1` (BSD-3-Clause, Copyright (c)
+Soumith Chintala 2016), trained on ImageNet.
 
-## License
+## Model sources and licences
 
-The Dart source code is **MIT**; see [`LICENSE`](LICENSE).
+The Dart code in this package is MIT (see [`LICENSE`](LICENSE)). The model files are separate works with their own licences, listed here file by file.
 
-**The bundled model files are an exception.**
-`assets/models/cat_face_landmarks_full.tflite` and
-`assets/models/cat_face_localizer.tflite` are licensed
-[**CC BY-NC 4.0**](https://creativecommons.org/licenses/by-nc/4.0/),
-**non-commercial use only**. See [`NOTICE`](NOTICE).
+### This package's own files
 
-This means using this package in a commercial product is not something this
-license permits, because doing so runs those weights. The Dart code stays
-MIT and can be used commercially with weights you supply yourself.
+| File | What it does | Original source (exact version) | Maker | Code licence | Weights licence | Training data and its terms | Commercial use | Our modifications | SHA-256 (first 16) |
+|---|---|---|---|---|---|---|---|---|---|
+| `cat_face_localizer.tflite` | Finds the cat face box (`full` and `faceOnly` modes) | Own model. Same bytes as `cat_face_localizer.tflite` in https://huggingface.co/hugocornellier/cat-face-landmarks (revision `8404a7a9`); training code https://github.com/hugocornellier/cat-face-landmarks-training (commit `1376de3f`, Apache-2.0) | Hugo Cornellier | Apache-2.0 (training code) | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/); licensor Hugo Cornellier, at the CatFLW authors' request | [CatFLW](https://github.com/martvelge/CatFLW), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (1768 training and 311 validation images per the model's metadata). EfficientNetB2 backbone initialised from ImageNet-pretrained Keras weights (`pretrained_backbone: true` in the metadata) | **No** (non-commercial only) | n/a (own work, published unchanged) | `a9621320ba8ca39b` |
+| `cat_face_landmarks_full.tflite` | 48 face landmarks (`full` and `faceOnly` modes) | Own model. Same bytes as `cat_face_landmarks_full.tflite` in https://huggingface.co/hugocornellier/cat-face-landmarks (revision `8404a7a9`); training code as above | Hugo Cornellier | Apache-2.0 (training code) | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/); licensor Hugo Cornellier, at the CatFLW authors' request | [CatFLW](https://github.com/martvelge/CatFLW), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). MobileNetV3-Large backbone initialised from ImageNet-pretrained Keras weights (`no_pretrained: false` in the metadata) | **No** (non-commercial only) | n/a (own work, published unchanged) | `1a8b09c4b30a8211` |
+| `species_mapping.json` | Maps classifier outputs to cat breed labels | This package | Hugo Cornellier | MIT | n/a (data file) | n/a | Yes (MIT conditions) | n/a | `a6ea5e8b11fa40f6` |
 
-The reason is that the weights are trained on CatFLW, which is CC BY-NC 4.0. Its
-authors were asked directly how they wanted derived weights licensed, asked for
-CC BY-NC 4.0 to stay consistent with the dataset, and granted permission to
-publish on that basis. Commercial permission is not this package author's alone
-to give: for that, contact the dataset authors at the Tech4Animals Lab,
-University of Haifa.
+### Files used from animal_detection
+
+`full` and `poseOnly` modes also run these animal_detection files; `faceOnly` mode does not. `dart run cat_detection:download_models` fetches them from [animal_detection's `models-v1` release](https://github.com/hugocornellier/animal_detection/releases/tag/models-v1). Full details are in animal_detection's own "Model sources and licences" section and `NOTICE`.
+
+| File | What it does | Original source | Weights licence | Commercial use | SHA-256 (first 16) |
+|---|---|---|---|---|---|
+| `superanimal_ssdlite_float16.tflite` | Body detector (`full`, `poseOnly`) | float16 TFLite conversion of the SuperAnimal-Quadruped SSDLite checkpoint, [mwmathis/DeepLabCutModelZoo-SuperAnimal-Quadruped](https://huggingface.co/mwmathis/DeepLabCutModelZoo-SuperAnimal-Quadruped) | SuperAnimal "Modified MIT": academic, non-commercial use only, non-transferable | **No** | `f2461d8b2abce44d` |
+| `superanimal_rtmpose_s_float16.tflite` | Body pose, `AnimalPoseModel.rtmpose` (default) | same, RTMPose-s checkpoint | same | **No** | `e677fe25b16ab6d1` |
+| `superanimal_hrnet_w32_float16.tflite` | Body pose, `AnimalPoseModel.hrnet` | same, HRNet-w32 checkpoint | same | **No** | `e8ed9197e97a5969` |
+| `species_classifier_float16.tflite` | Species and breed classifier (`full`, `poseOnly`) | Conversion of torchvision `MobileNet_V3_Small_Weights.IMAGENET1K_V1` | BSD-3-Clause (torchvision); trained on ImageNet, whose terms may apply | Yes under BSD-3-Clause; check the ImageNet terms | `89be997693189429` |
+
+Only one pose file is loaded, the one for the `AnimalPoseModel` you choose.
+
+### What your app must do
+
+- **Non-commercial use only.** Both the cat face models ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)) and the SuperAnimal models (academic, non-commercial) forbid commercial use. Commercial permission is not this package author's to give: for the cat face models contact the CatFLW authors at the Tech4Animals Lab, University of Haifa; for the SuperAnimal models contact Prof. Mackenzie W. Mathis (mackenzie@post.harvard.edu) or the EPFL Technology Transfer Office (tto@epfl.ch).
+- **Attribution ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)):** keep the credit to Hugo Cornellier and the CatFLW authors, link the licence, say if you changed the models, and cite the CatFLW paper(s) in [Credits](#credits).
+- **SuperAnimal:** keep its copyright and licence notice, cite Ye et al., Nature Communications 15, 5165 (2024), and do not use the models to harm any animal deliberately (a condition of that licence).
+- **species classifier (BSD-3-Clause):** reproduce the torchvision copyright notice, conditions and disclaimer.
+- Reproducing this package's [`NOTICE`](NOTICE) and animal_detection's `NOTICE` in your app's licences screen covers the notices. Flutter's built-in licence page collects each package's `LICENSE` file but not a file named `NOTICE`, so this package adds its `NOTICE` to that page itself (`LicenseRegistry.addLicense`, under "cat_detection models") when it first loads a model. Add animal_detection's `NOTICE` the same way if your app shows a different licences screen or uses a body mode.
+
+### Where the files are hosted
+
+This package ships no model files on pub.dev (only `species_mapping.json`). The two cat face models are published unchanged as assets of the [`models-v1` GitHub release](https://github.com/hugocornellier/cat_detection/releases/tag/models-v1) and mirrored on Hugging Face at [hugocornellier/cat_detection-models](https://huggingface.co/hugocornellier/cat_detection-models), pinned to commit `8a96878b9b7e00bb1aa7268f3081a63c9f8184e0`. The same bytes are also in the weights repository [cat-face-landmarks](https://huggingface.co/hugocornellier/cat-face-landmarks) with the Keras sources and training metadata, and the training code is at [cat-face-landmarks-training](https://github.com/hugocornellier/cat-face-landmarks-training). The animal_detection files come from animal_detection's `models-v1` release. Whichever host a file comes from, the downloader and `dart run cat_detection:download_models` check it against the SHA-256 in the built-in table.
+
+### Only the models you use
+
+An app gets only the models its code uses. `dart run cat_detection:download_models` with no flags (`--auto`) scans your app's `lib/` code and bundles only those files, including the animal_detection files when a body mode is used; `--models a,b` and `--all` choose explicitly. At runtime, `faceOnly` mode loads only the two cat face models; `full` and `poseOnly` add the body detector, the species classifier and the one pose model you chose.
 
 ## Example
 
