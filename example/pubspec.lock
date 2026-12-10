@@ -5,8 +5,8 @@ packages:
     dependency: transitive
     description:
       path: "."
-      ref: "7e85ba9938a40c9175ce1704c9136eb8a93ce1d2"
-      resolved-ref: "7e85ba9938a40c9175ce1704c9136eb8a93ce1d2"
+      ref: "97554218d6ded05a7b59e74138290c8478cbc9e1"
+      resolved-ref: "97554218d6ded05a7b59e74138290c8478cbc9e1"
       url: "https://github.com/hugocornellier/animal_detection.git"
     source: git
     version: "5.0.0"
