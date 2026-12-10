@@ -79,7 +79,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run cat_detection:download_models --models superanimal_ssdlite_float16.tflite
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed 1 of 10 iOS jobs), so try 3 times.
+          for try in 1 2 3; do
+            dart run cat_detection:download_models --models superanimal_ssdlite_float16.tflite && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/cat_detection/models/*.tflite)" = "assets/cat_detection/models/superanimal_ssdlite_float16.tflite"
 
       # The detector needs FFI, so the example cannot run on the web; this
@@ -164,7 +171,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run cat_detection:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed 1 of 10 iOS jobs), so try 3 times.
+          for try in 1 2 3; do
+            dart run cat_detection:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
 
       # Due to a Flutter macOS test runner bug, tests must be run one file
@@ -270,7 +284,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run cat_detection:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed 1 of 10 iOS jobs), so try 3 times.
+          for try in 1 2 3; do
+            dart run cat_detection:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
 
       - name: Boot iOS simulator
@@ -392,7 +413,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run cat_detection:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed 1 of 10 iOS jobs), so try 3 times.
+          for try in 1 2 3; do
+            dart run cat_detection:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
 
       - name: Enable KVM
@@ -573,7 +601,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run cat_detection:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed 1 of 10 iOS jobs), so try 3 times.
+          for try in 1 2 3; do
+            dart run cat_detection:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
 
       # Linux has the same "Error waiting for a debug connection" bug as
@@ -670,7 +705,14 @@ jobs:
         shell: bash
         timeout-minutes: 30
         run: |
-          dart run cat_detection:download_models
+          # A cold dartcv4 build hook downloads the OpenCV source from GitHub
+          # with no retry (a 504 failed 1 of 10 iOS jobs), so try 3 times.
+          for try in 1 2 3; do
+            dart run cat_detection:download_models && break
+            if [ "$try" -eq 3 ]; then echo "::error::download_models failed 3 times"; exit 1; fi
+            echo "::warning::download_models attempt $try failed; retrying in 30 s"
+            sleep 30
+          done
           test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
 
       # Windows has the same "Error waiting for a debug connection" bug as
