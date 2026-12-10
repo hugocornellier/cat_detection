@@ -40,6 +40,11 @@ class CatModels extends ModelProvider {
   /// Reads every file from the app's assets in [directory] (default
   /// `assets/cat_detection/models`), through [bundle] (default `rootBundle`).
   ///
+  /// Without [directory], the files of animal_detection come from
+  /// `assets/animal_detection/models` first (the folder animal_detection
+  /// uses too, so an app that uses both packages bundles them once),
+  /// then from `assets/cat_detection/models`.
+  ///
   /// A missing file fails with [ModelErrorReason.notBundled]; the network is
   /// never used.
   CatModels.bundled({super.directory, super.bundle})

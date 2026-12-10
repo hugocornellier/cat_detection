@@ -47,3 +47,5 @@ app.*.map.json
 # Model files fetched by `dart run cat_detection:download_models`.
 /assets/cat_detection/models/*
 !/assets/cat_detection/models/.gitkeep
+/assets/animal_detection/models/*
+!/assets/animal_detection/models/.gitkeep

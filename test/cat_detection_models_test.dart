@@ -113,6 +113,70 @@ void main() {
     expect(await models.load('superanimal_ssdlite_float16.tflite'), bytes);
   });
 
+  test(
+    'bundled: superanimal_ssdlite_float16.tflite comes from assets/animal_detection/models, then assets/cat_detection/models',
+    () async {
+      expect(
+        manifest.bundledDirectoryOf('superanimal_ssdlite_float16.tflite'),
+        'assets/animal_detection/models',
+      );
+      final shared = Uint8List.fromList([1]);
+      final fallback = Uint8List.fromList([2]);
+      expect(
+        await CatModels.bundled(
+          bundle: MapAssetBundle({
+            'assets/animal_detection/models/superanimal_ssdlite_float16.tflite':
+                shared,
+            'assets/cat_detection/models/superanimal_ssdlite_float16.tflite':
+                fallback,
+          }),
+        ).load('superanimal_ssdlite_float16.tflite'),
+        shared,
+      );
+      expect(
+        await CatModels.bundled(
+          bundle: MapAssetBundle({
+            'assets/cat_detection/models/superanimal_ssdlite_float16.tflite':
+                fallback,
+          }),
+        ).load('superanimal_ssdlite_float16.tflite'),
+        fallback,
+      );
+      expect(
+        await CatModels.bundled(
+          directory: 'assets/ml',
+          bundle: MapAssetBundle({
+            'assets/ml/superanimal_ssdlite_float16.tflite': fallback,
+          }),
+        ).load('superanimal_ssdlite_float16.tflite'),
+        fallback,
+      );
+      try {
+        await CatModels.bundled(
+          bundle: MapAssetBundle({}),
+        ).load('superanimal_ssdlite_float16.tflite');
+        fail('expected CatModelException');
+      } on CatModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notBundled);
+        expect(
+          e.message,
+          startsWith(
+            'superanimal_ssdlite_float16.tflite: no bundled copy (neither assets/animal_detection/models/superanimal_ssdlite_float16.tflite nor '
+            'assets/cat_detection/models/superanimal_ssdlite_float16.tflite is an asset of this app).',
+          ),
+        );
+        expect(e.message, contains('    - assets/animal_detection/models/\n'));
+        expect(
+          e.message,
+          contains(
+            '`dart run cat_detection:download_models --models superanimal_ssdlite_float16.tflite`',
+          ),
+        );
+        expect(e.message, contains('shared with that package'));
+      }
+    },
+  );
+
   test('download: a file outside allowedModels is notAllowed', () async {
     final models = CatModels.download(
       allowedModels: const {},

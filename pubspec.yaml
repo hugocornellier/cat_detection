@@ -19,12 +19,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  # TODO: re-pin to animal_detection: ^5.0.0 once published. Until then a git
-  # dependency on animal_detection's feat/model-loading-v3 branch, pinned.
-  animal_detection:
-    git:
-      url: https://github.com/hugocornellier/animal_detection.git
-      ref: 97554218d6ded05a7b59e74138290c8478cbc9e1
+  animal_detection: ^5.0.0
   opencv_dart: ^2.2.2
   # Direct constraint so resolution can never fall back to a dartcv4 whose iOS
   # CMake hook hardcodes a 12.0 deployment target (rejected by Xcode 27).

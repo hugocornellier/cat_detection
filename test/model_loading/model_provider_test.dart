@@ -155,6 +155,220 @@ void main() {
     });
   });
 
+  group('files of another package', () {
+    final ownerCopy = testFiles['other.tflite']!;
+    // Different bytes, to tell which folder a load used (bundled files are
+    // not checked against the SHA-256).
+    final fallbackCopy = Uint8List.fromList([9, 9, 9]);
+
+    test('come from the owner folder by default', () async {
+      final models = TestModels.bundled(
+        bundle: MapAssetBundle({
+          'assets/pkg_other/models/other.tflite': ownerCopy,
+          'assets/pkg_a/models/other.tflite': fallbackCopy,
+        }),
+      );
+      expect(
+        testManifest.bundledDirectoryOf('other.tflite'),
+        'assets/pkg_other/models',
+      );
+      expect(
+        testManifest.bundledDirectoryOf('a.tflite'),
+        'assets/pkg_a/models',
+      );
+      expect(testManifest.bundledDirectories, [
+        'assets/pkg_a/models',
+        'assets/pkg_other/models',
+      ]);
+      expect(await models.isAvailable('other.tflite'), isTrue);
+      expect(await models.load('other.tflite'), ownerCopy);
+    });
+
+    test('fall back to the package folder', () async {
+      for (final withManifest in [true, false]) {
+        final models = TestModels.bundled(
+          bundle: MapAssetBundle({
+            'assets/pkg_a/models/other.tflite': fallbackCopy,
+          }, withManifest: withManifest),
+        );
+        expect(await models.isAvailable('other.tflite'), isTrue);
+        expect(await models.missing(['other.tflite']), isEmpty);
+        expect(await models.load('other.tflite'), fallbackCopy);
+      }
+    });
+
+    test('an explicit directory is the only folder for every file', () async {
+      final models = TestModels.bundled(
+        directory: 'assets/ml',
+        bundle: MapAssetBundle({
+          'assets/ml/other.tflite': fallbackCopy,
+          'assets/pkg_other/models/a.tflite': testFiles['a.tflite']!,
+          'assets/pkg_a/models/a.tflite': testFiles['a.tflite']!,
+        }),
+      );
+      expect(await models.load('other.tflite'), fallbackCopy);
+      expect(await models.isAvailable('a.tflite'), isFalse);
+      try {
+        await models.load('a.tflite');
+        fail('expected notBundled');
+      } on TestModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notBundled);
+        expect(
+          e.attempts.single.detail,
+          'assets/ml/a.tflite is not in the '
+          'app bundle.',
+        );
+        expect(e.message, contains('--out assets/ml`'));
+        expect(e.message, contains('    - assets/ml/\n'));
+      }
+      final empty = TestModels.bundled(
+        directory: 'assets/ml',
+        bundle: MapAssetBundle({
+          'assets/pkg_other/models/other.tflite': ownerCopy,
+        }),
+      );
+      await expectLater(
+        empty.load('other.tflite'),
+        failsWith(
+          ModelErrorReason.notBundled,
+          message:
+              'other.tflite: no bundled copy (assets/ml/other.tflite is '
+              'not an asset of this app).',
+        ),
+      );
+    });
+
+    test('a missing one is notBundled, naming the owner folder', () async {
+      final models = TestModels.bundled(bundle: MapAssetBundle({}));
+      try {
+        await models.load('other.tflite');
+        fail('expected notBundled');
+      } on TestModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notBundled);
+        expect(e.file, 'other.tflite');
+        expect(
+          e.message,
+          startsWith(
+            'other.tflite: no bundled copy (neither '
+            'assets/pkg_other/models/other.tflite nor '
+            'assets/pkg_a/models/other.tflite is an asset of this app).\n',
+          ),
+        );
+        // The command writes it to the owner folder: no --out.
+        expect(
+          e.message,
+          contains('`dart run pkg_a:download_models --models other.tflite`'),
+        );
+        expect(e.message, contains('    - assets/pkg_other/models/\n'));
+        expect(e.message, isNot(contains('assets/pkg_a/models/\n')));
+        expect(
+          e.message,
+          endsWith(
+            'other.tflite is a file of pkg_other, so assets/pkg_other/models/ '
+            'is shared with that package: an app that uses both bundles the '
+            'file once.',
+          ),
+        );
+        expect(e.attempts.map((a) => a.detail), [
+          'assets/pkg_other/models/other.tflite is not in the app bundle.',
+          'assets/pkg_a/models/other.tflite is not in the app bundle.',
+        ]);
+        expect(e.toString(), contains('no bundled copy'));
+      }
+    });
+
+    test('an own file names only the package folder', () async {
+      final models = TestModels.bundled(bundle: MapAssetBundle({}));
+      try {
+        await models.load('a.tflite');
+        fail('expected notBundled');
+      } on TestModelException catch (e) {
+        expect(
+          e.message,
+          startsWith(
+            'a.tflite: no bundled copy (assets/pkg_a/models/a.tflite is not '
+            'an asset of this app).\n',
+          ),
+        );
+        expect(e.message, isNot(contains('pkg_other')));
+        expect(e.message, isNot(contains('shared')));
+        expect(e.attempts, hasLength(1));
+      }
+    });
+
+    test('bundledThenDownload: both folders, then the network', () async {
+      final models = TestModels.bundledThenDownload(
+        bundle: MapAssetBundle({}),
+        httpClient: serving(status: {'https://': 503}),
+        cacheDirectory: cacheDirectory,
+      );
+      await expectLater(
+        models.load('other.tflite'),
+        failsWith(
+          ModelErrorReason.httpError,
+          message:
+              'other.tflite: no bundled copy; GitHub 3x 503; '
+              'Hugging Face 3x 503.',
+        ),
+      );
+      final bundled = TestModels.bundledThenDownload(
+        bundle: MapAssetBundle({
+          'assets/pkg_other/models/other.tflite': ownerCopy,
+        }),
+        httpClient: noNetwork(),
+        cacheDirectory: cacheDirectory,
+      );
+      expect(await bundled.load('other.tflite'), ownerCopy);
+      final excluded = TestModels.bundledThenDownload(
+        bundle: MapAssetBundle({}),
+        allowedModels: const {},
+        httpClient: noNetwork(),
+        cacheDirectory: cacheDirectory,
+      );
+      try {
+        await excluded.load('other.tflite');
+        fail('expected notAllowed');
+      } on TestModelException catch (e) {
+        expect(e.reason, ModelErrorReason.notAllowed);
+        expect(e.attempts.map((a) => a.reason), [
+          ModelErrorReason.notBundled,
+          ModelErrorReason.notBundled,
+          ModelErrorReason.notAllowed,
+        ]);
+      }
+    });
+
+    test('share the download cache with their owner package', () async {
+      final mine = download();
+      expect(await mine.load('other.tflite'), ownerCopy);
+      expect(requests, [
+        Uri.parse(
+          '${kIsWeb ? rawOther : githubOther}/'
+          'other.tflite',
+        ),
+      ]);
+      // The owner package's own provider finds the copy without a request,
+      // and the other way round.
+      final owner = OtherModels.download(
+        cacheDirectory: cacheDirectory,
+        httpClient: noNetwork(),
+      );
+      expect(await owner.isAvailable('other.tflite'), isTrue);
+      expect(await owner.load('other.tflite'), ownerCopy);
+      await owner.remove('other.tflite');
+      expect(await mine.isAvailable('other.tflite'), isFalse);
+      final ownerOnline = OtherModels.download(
+        cacheDirectory: cacheDirectory,
+        httpClient: serving(),
+      );
+      expect(await ownerOnline.load('other.tflite'), ownerCopy);
+      final mineOffline = download(client: noNetwork());
+      expect(await mineOffline.load('other.tflite'), ownerCopy);
+      expect(requests, hasLength(2));
+      await ownerOnline.clearCache();
+    });
+  });
+
   group('download', () {
     test('downloads from the first host, verifies and caches', () async {
       final models = download();

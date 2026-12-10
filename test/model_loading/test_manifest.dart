@@ -28,8 +28,9 @@ ModelFile _file(
   String name,
   String package,
   List<ModelHost> native,
-  List<ModelHost> web,
-) => ModelFile(
+  List<ModelHost> web, {
+  String? bundledDirectory,
+}) => ModelFile(
   name: name,
   sizeBytes: testFiles[name]!.length,
   sha256: sha256.convert(testFiles[name]!).toString(),
@@ -38,6 +39,7 @@ ModelFile _file(
   version: 'models-test',
   nativeHosts: native,
   webHosts: web,
+  bundledDirectory: bundledDirectory,
 );
 
 const _ghA = ModelHost(id: 'github', label: 'GitHub', base: githubA);
@@ -48,7 +50,8 @@ const _rawO = ModelHost(id: 'github', label: 'GitHub', base: rawOther);
 const _hfO = ModelHost(id: 'huggingface', label: 'Hugging Face', base: hfOther);
 
 /// A manifest of package `pkg_a` with three own files (gh_only.tflite is
-/// not on Hugging Face) and one file included from `pkg_other`.
+/// not on Hugging Face) and one file included from `pkg_other`, which is
+/// bundled in pkg_other's folder (as the generator writes it).
 final ModelManifest testManifest = ModelManifest(
   package: 'pkg_a',
   modelsClass: 'TestModels',
@@ -57,7 +60,13 @@ final ModelManifest testManifest = ModelManifest(
     _file('a.tflite', 'pkg_a', [_ghA, _hfA], [_rawA, _hfA]),
     _file('b.tflite', 'pkg_a', [_ghA, _hfA], [_rawA, _hfA]),
     _file('gh_only.tflite', 'pkg_a', [_ghA], [_rawA]),
-    _file('other.tflite', 'pkg_other', [_ghO, _hfO], [_rawO, _hfO]),
+    _file(
+      'other.tflite',
+      'pkg_other',
+      [_ghO, _hfO],
+      [_rawO, _hfO],
+      bundledDirectory: 'assets/pkg_other/models',
+    ),
   ],
   usage: const ModelUsage(
     triggers: ['TestDetector'],
@@ -85,6 +94,18 @@ final ModelManifest testManifest = ModelManifest(
       'TestVariant.values': ['b.tflite', 'gh_only.tflite'],
     },
   ),
+);
+
+/// The manifest of `pkg_other` itself, whose own file other.tflite is
+/// (the package testManifest borrows it from).
+final ModelManifest otherManifest = ModelManifest(
+  package: 'pkg_other',
+  modelsClass: 'OtherModels',
+  bundledDirectory: 'assets/pkg_other/models',
+  files: [
+    _file('other.tflite', 'pkg_other', [_ghO, _hfO], [_rawO, _hfO]),
+  ],
+  usage: const ModelUsage(triggers: ['OtherDetector'], baseFiles: []),
 );
 
 /// The test package's exception type.
@@ -124,6 +145,32 @@ class TestModels extends ModelProvider {
 
   TestModels.custom(Future<Uint8List> Function(String file) load)
     : super.custom(testManifest, load);
+
+  @override
+  TestModelException createException({
+    required ModelErrorReason reason,
+    required String file,
+    required List<ModelAttempt> attempts,
+    required String message,
+  }) => TestModelException(
+    reason: reason,
+    file: file,
+    attempts: attempts,
+    message: message,
+  );
+}
+
+/// pkg_other's own models class, to check that both packages share one
+/// cached copy of other.tflite.
+class OtherModels extends ModelProvider {
+  OtherModels.download({
+    super.hosts,
+    super.allowedModels,
+    super.cacheDirectory,
+    super.attemptsPerHost,
+    super.timeout,
+    super.httpClient,
+  }) : super.download(otherManifest);
 
   @override
   TestModelException createException({

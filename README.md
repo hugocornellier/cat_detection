@@ -95,9 +95,11 @@ dart run cat_detection:download_models
 
 The command scans your `lib/` for the cat_detection API you use
 (`CatDetector`, `CatDetectionMode.faceOnly`, `AnimalPoseModel.hrnet`, ...),
-prints what it found and why, downloads only those files into
-`assets/cat_detection/models/` and adds that folder to your `pubspec.yaml`
-assets (`--no-pubspec` to skip). When a choice is not a constant (for example
+prints what it found and why, downloads only those files and adds their
+folders to your `pubspec.yaml` assets (`--no-pubspec` to skip): the cat face
+models go to `assets/cat_detection/models/`, the animal_detection files to
+`assets/animal_detection/models/` (see
+[Using several detection packages together](#using-several-detection-packages-together)). When a choice is not a constant (for example
 `mode: userChoice`), it bundles every model that choice could need. Then:
 
 ```dart
@@ -116,9 +118,12 @@ dart run cat_detection:download_models --models cat_face_localizer.tflite,cat_fa
 dart run cat_detection:download_models --all
 ```
 
-The runtime code is the same as A. Asking for a model that was not bundled
-throws a `CatModelException` with reason `notBundled`, whose message gives
-the exact command and `pubspec.yaml` line that add it.
+The runtime code is the same as A, and each file goes to the same folder as in
+A. `--out <dir>` puts every file in that one folder instead; load them with
+`CatModels.bundled(directory: '<dir>')`, which then reads every file from that
+folder only. Asking for a model that was not bundled throws a
+`CatModelException` with reason `notBundled`, whose message gives the exact
+command and `pubspec.yaml` line that add it, with the file's own folder.
 
 **C. Downloaded at runtime**
 
@@ -186,6 +191,34 @@ await detector.initialize(models: models);
 
 The function gets a file name from the table above and returns its bytes
 (your own server with authentication, an expansion file, ...).
+
+### Using several detection packages together
+
+cat_detection runs four files of
+[animal_detection](https://pub.dev/packages/animal_detection), and
+dog_detection runs the same four. They are kept once, in animal_detection's own
+folder, so an app that uses cat_detection with dog_detection or
+animal_detection bundles and downloads them only once:
+
+| Files | Bundled in | Downloaded to |
+|-------|------------|---------------|
+| `cat_face_*.tflite` | `assets/cat_detection/models/` | the `cat_detection` cache |
+| `superanimal_*.tflite`, `species_classifier_float16.tflite` | `assets/animal_detection/models/` | the `animal_detection` cache |
+
+- `dart run cat_detection:download_models`, `dart run dog_detection:download_models`
+  and `dart run animal_detection:download_models` all write the animal files
+  to `assets/animal_detection/models/`. A file that is already there with the
+  right SHA-256 is skipped, whichever command put it there, and the unused-file
+  note never names another package's folder.
+- `CatModels.bundled()` reads an animal file from
+  `assets/animal_detection/models/` first, then from
+  `assets/cat_detection/models/`, so an app that keeps every file in
+  cat_detection's folder still works. `CatModels.bundled(directory: ...)` reads every file from that
+  one folder.
+- Runtime downloads (C and D) are cached per owner package: an animal file
+  downloaded by `CatModels.download()` is the one `DogModels.download()` and
+  `AnimalModels.download()` find, and `remove` or `clearCache` on one is seen
+  by the others.
 
 ### Network notes for runtime downloads (C and D)
 

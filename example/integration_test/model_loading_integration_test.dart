@@ -4,8 +4,11 @@
 //
 // The example app must first bundle its models with
 // `dart run cat_detection:download_models` (no flags: --auto, which scans
-// lib/ and finds every file the app uses) and list the folder
-// `assets/cat_detection/models/` under `flutter: assets:`. CI does both.
+// lib/ and finds every file the app uses). It writes the cat files to
+// `assets/cat_detection/models/` and the animal_detection files to
+// `assets/animal_detection/models/`, the folder animal_detection itself
+// uses (so an app with both packages bundles them once), and lists both
+// folders under `flutter: assets:`. CI does both.
 //
 //   flutter test integration_test/model_loading_integration_test.dart -d macos
 //
@@ -20,6 +23,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:cat_detection/cat_detection.dart';
+import 'package:animal_detection/animal_detection.dart'
+    as animal
+    show AnimalModels;
 
 /// A model file the standard detection loads: animal_detection's body
 /// detector, through CatModels. GitHub only.
@@ -38,6 +44,19 @@ const String classifierFile = 'species_classifier_float16.tflite';
 
 /// A file the standard detection does not load.
 const String unusedFile = 'superanimal_hrnet_w32_float16.tflite';
+
+/// The asset folder of this package's own files.
+const String catFolder = 'assets/cat_detection/models';
+
+/// The asset folder of the animal_detection files: animal_detection's own.
+const String animalFolder = 'assets/animal_detection/models';
+
+/// The folder download_models puts [name] in, and CatModels.bundled() reads
+/// it from first.
+String folderOf(String name) =>
+    CatModels.files.firstWhere((f) => f.name == name).package == 'cat_detection'
+    ? catFolder
+    : animalFolder;
 
 /// The models the standard detection loads; mode B bundles exactly these.
 final Set<String> detectionModels = CatDetector.modelFilesFor().toSet();
@@ -163,6 +182,41 @@ void main() {
       }
     });
 
+    test(
+      'the animal files are bundled once, in animal_detection\'s folder',
+      () async {
+        final assets = (await AssetManifest.loadFromAssetBundle(
+          rootBundle,
+        )).listAssets();
+        final animalFiles = CatModels.files
+            .where((f) => f.package == 'animal_detection')
+            .map((f) => f.name)
+            .toList();
+        expect(animalFiles, hasLength(4));
+        for (final file in CatModels.files) {
+          final name = file.name;
+          final shared = animalFiles.contains(name);
+          expect(file.bundledDirectory, shared ? animalFolder : null);
+          expect(assets, contains('${folderOf(name)}/$name'), reason: name);
+          expect(
+            assets.where((a) => a.endsWith('/$name')),
+            hasLength(1),
+            reason: '$name is bundled once',
+          );
+          final data = await rootBundle.load('${folderOf(name)}/$name');
+          expectVerified(
+            name,
+            data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+          );
+        }
+        // animal_detection's own provider reads the same copies.
+        final owner = animal.AnimalModels.bundled();
+        for (final name in animalFiles) {
+          expectVerified(name, await owner.load(name).timeout(_noHang));
+        }
+      },
+    );
+
     test('detection works with the bundled models', () async {
       bundledResult = await runDetection(CatModels.bundled()).timeout(_noHang);
       expectBaseline(bundledResult!);
@@ -194,7 +248,39 @@ void main() {
         error.message,
         contains('dart run cat_detection:download_models --models '),
       );
-      expect(error.message, contains('- assets/cat_detection/models/'));
+      // An animal_detection file: bundled in animal_detection's folder.
+      expect(error.message, contains('- $animalFolder/\n'));
+      expect(error.message, contains('shared with that package'));
+      expect(error.attempts.map((a) => a.detail), [
+        '$animalFolder/$unusedFile is not in the app bundle.',
+        '$catFolder/$unusedFile is not in the app bundle.',
+      ]);
+      final own = await _failure(
+        CatModels.bundled(bundle: _SubsetBundle({})).load(otherFile),
+      );
+      expect(own.reason, ModelErrorReason.notBundled);
+      expect(own.message, contains('- $catFolder/\n'));
+      expect(own.message, isNot(contains(animalFolder)));
+    });
+
+    test('an animal file in the cat folder is the fallback', () async {
+      // As an app bundled before the animal files moved to their owner's
+      // folder: they are only in assets/cat_detection/models/.
+      final bundle = _OldLayoutBundle();
+      final models = CatModels.bundled(bundle: bundle);
+      expectVerified(testFile, await models.load(testFile).timeout(_noHang));
+      expect(bundle.served, ['$catFolder/$testFile']);
+      final result = await runDetection(models).timeout(_noHang);
+      expectEquivalent(result, bundledResult, 'fallback');
+    });
+
+    test('an explicit directory is the only folder', () async {
+      final models = CatModels.bundled(directory: animalFolder);
+      expectVerified(testFile, await models.load(testFile).timeout(_noHang));
+      expect(await models.isAvailable(otherFile), isFalse);
+      final error = await _failure(models.load(otherFile));
+      expect(error.reason, ModelErrorReason.notBundled);
+      expect(error.message, contains('--out $animalFolder'));
     });
 
     test('the real asset bundle reports a missing folder clearly', () async {
@@ -267,6 +353,23 @@ void main() {
       for (final bytes in results) {
         expectVerified(testFile, bytes);
       }
+    });
+
+    test('the download cache is shared with animal_detection', () async {
+      final client = _CountingClient();
+      addTearDown(client.close);
+      final models = CatModels.download(httpClient: client);
+      expectVerified(
+        classifierFile,
+        await models.load(classifierFile).timeout(_noHang),
+      );
+      expect(client.requests, 1);
+      // animal_detection's own provider finds the copy CatModels cached.
+      final owner = animal.AnimalModels.download(httpClient: _ThrowingClient());
+      expect(await owner.isAvailable(classifierFile), isTrue);
+      expectVerified(classifierFile, await owner.load(classifierFile));
+      await owner.remove(classifierFile);
+      expect(await models.isAvailable(classifierFile), isFalse);
     });
 
     test('detection works with downloads into a fresh cache', () async {
@@ -422,25 +525,38 @@ Future<CatModelException> _failure(Future<Object?> future) async {
   return error! as CatModelException;
 }
 
-/// The app's real asset bundle, limited to [models] of the default asset
-/// folder: other model files behave as if they were not bundled. It has no
-/// asset manifest, so the provider checks each file by loading it.
+/// The app's real asset bundle, limited to [models], each in its default
+/// asset folder: other model files behave as if they were not bundled. It
+/// has no asset manifest, so the provider checks each file by loading it.
 class _SubsetBundle extends CachingAssetBundle {
   _SubsetBundle(this.models);
-
-  static const String _folder = 'assets/cat_detection/models/';
 
   final Set<String> models;
   final List<String> served = [];
 
   @override
   Future<ByteData> load(String key) async {
-    if (key.startsWith(_folder)) {
-      final name = key.substring(_folder.length);
-      if (models.contains(name)) {
-        served.add(name);
-        return rootBundle.load(key);
-      }
+    final name = key.split('/').last;
+    if (models.contains(name) && key == '${folderOf(name)}/$name') {
+      served.add(name);
+      return rootBundle.load(key);
+    }
+    throw FlutterError('Unable to load asset: "$key".');
+  }
+}
+
+/// The app's real asset bundle with every model file in
+/// assets/cat_detection/models/ (the layout before the animal files moved
+/// to their owner's folder) and nothing in assets/animal_detection/models/.
+class _OldLayoutBundle extends CachingAssetBundle {
+  final List<String> served = [];
+
+  @override
+  Future<ByteData> load(String key) async {
+    if (key.startsWith('$catFolder/')) {
+      final name = key.substring(catFolder.length + 1);
+      served.add(key);
+      return rootBundle.load('${folderOf(name)}/$name');
     }
     throw FlutterError('Unable to load asset: "$key".');
   }

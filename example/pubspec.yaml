@@ -12,6 +12,9 @@ dependencies:
     sdk: flutter
   cat_detection:
     path: ../
+  # Only for the model-loading test: animal_detection's own provider reads
+  # the animal files cat_detection bundles and caches.
+  animal_detection: ^5.0.0
   image_picker: ^1.2.1
   file_selector: ^1.1.0
   file_selector_macos: ^0.9.5
@@ -52,5 +55,8 @@ flutter:
   uses-material-design: true
   assets:
     - integration_test/test_images/
-    # Filled by `dart run cat_detection:download_models` (see README).
+    # Filled by `dart run cat_detection:download_models` (see README): the
+    # cat files, and the animal_detection files in animal_detection's own
+    # folder (shared with that package).
     - assets/cat_detection/models/
+    - assets/animal_detection/models/

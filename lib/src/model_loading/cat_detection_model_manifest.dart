@@ -98,6 +98,7 @@ const ModelManifest catDetectionModelManifest = ModelManifest(
       version: 'models-v1',
       nativeHosts: [_animalDetectionGithub, _animalDetectionHuggingface],
       webHosts: [_animalDetectionGithubWeb, _animalDetectionHuggingfaceWeb],
+      bundledDirectory: 'assets/animal_detection/models',
     ),
     ModelFile(
       name: 'superanimal_hrnet_w32_float16.tflite',
@@ -110,6 +111,7 @@ const ModelManifest catDetectionModelManifest = ModelManifest(
       version: 'models-v1',
       nativeHosts: [_animalDetectionGithub],
       webHosts: [_animalDetectionGithubWeb],
+      bundledDirectory: 'assets/animal_detection/models',
     ),
     ModelFile(
       name: 'superanimal_rtmpose_s_float16.tflite',
@@ -121,6 +123,7 @@ const ModelManifest catDetectionModelManifest = ModelManifest(
       version: 'models-v1',
       nativeHosts: [_animalDetectionGithub],
       webHosts: [_animalDetectionGithubWeb],
+      bundledDirectory: 'assets/animal_detection/models',
     ),
     ModelFile(
       name: 'superanimal_ssdlite_float16.tflite',
@@ -132,6 +135,7 @@ const ModelManifest catDetectionModelManifest = ModelManifest(
       version: 'models-v1',
       nativeHosts: [_animalDetectionGithub],
       webHosts: [_animalDetectionGithubWeb],
+      bundledDirectory: 'assets/animal_detection/models',
     ),
   ],
   usage: ModelUsage(

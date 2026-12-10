@@ -14,6 +14,7 @@ dependencies:
     sdk: flutter
   cat_detection:
     path: ../../
+  animal_detection: ^5.0.0
 
 dev_dependencies:
   crypto: ^3.0.6
@@ -27,5 +28,7 @@ dev_dependencies:
 flutter:
   assets:
     # Filled by `dart run cat_detection:download_models --models ...`
-    # (mode B: only the chosen file is bundled).
+    # (mode B: only the chosen file is bundled). An animal_detection file
+    # goes to animal_detection's own folder.
     - assets/cat_detection/models/
+    - assets/animal_detection/models/

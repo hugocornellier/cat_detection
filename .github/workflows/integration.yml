@@ -87,7 +87,9 @@ jobs:
             echo "::warning::download_models attempt $try failed; retrying in 30 s"
             sleep 30
           done
-          test "$(ls assets/cat_detection/models/*.tflite)" = "assets/cat_detection/models/superanimal_ssdlite_float16.tflite"
+          # An animal_detection file: it goes to animal_detection's folder.
+          test "$(ls assets/animal_detection/models/*.tflite)" = "assets/animal_detection/models/superanimal_ssdlite_float16.tflite"
+          test -z "$(ls assets/cat_detection/models/*.tflite 2>/dev/null)"
 
       # The detector needs FFI, so the example cannot run on the web; this
       # harness drives every model-loading mode and error in a real Chrome,
@@ -158,7 +160,9 @@ jobs:
       - name: Cache model files
         uses: actions/cache@v6
         with:
-          path: example/assets/cat_detection/models
+          path: |
+            example/assets/cat_detection/models
+            example/assets/animal_detection/models
           key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
 
       # The package ships no model files. Mode A: with no flags the command
@@ -179,7 +183,10 @@ jobs:
             echo "::warning::download_models attempt $try failed; retrying in 30 s"
             sleep 30
           done
-          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+          # The two cat files in its folder, the four animal_detection files in
+          # animal_detection's folder (shared with that package).
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 2
+          test "$(ls assets/animal_detection/models/*.tflite | wc -l)" -eq 4
 
       # Due to a Flutter macOS test runner bug, tests must be run one file
       # at a time with a process kill between runs. Running them together
@@ -271,7 +278,9 @@ jobs:
       - name: Cache model files
         uses: actions/cache@v6
         with:
-          path: example/assets/cat_detection/models
+          path: |
+            example/assets/cat_detection/models
+            example/assets/animal_detection/models
           key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
 
       # The package ships no model files. Mode A: with no flags the command
@@ -292,7 +301,10 @@ jobs:
             echo "::warning::download_models attempt $try failed; retrying in 30 s"
             sleep 30
           done
-          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+          # The two cat files in its folder, the four animal_detection files in
+          # animal_detection's folder (shared with that package).
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 2
+          test "$(ls assets/animal_detection/models/*.tflite | wc -l)" -eq 4
 
       - name: Boot iOS simulator
         run: |
@@ -400,7 +412,9 @@ jobs:
       - name: Cache model files
         uses: actions/cache@v6
         with:
-          path: example/assets/cat_detection/models
+          path: |
+            example/assets/cat_detection/models
+            example/assets/animal_detection/models
           key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
 
       # The package ships no model files. Mode A: with no flags the command
@@ -421,7 +435,10 @@ jobs:
             echo "::warning::download_models attempt $try failed; retrying in 30 s"
             sleep 30
           done
-          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+          # The two cat files in its folder, the four animal_detection files in
+          # animal_detection's folder (shared with that package).
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 2
+          test "$(ls assets/animal_detection/models/*.tflite | wc -l)" -eq 4
 
       - name: Enable KVM
         run: |
@@ -552,10 +569,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # flutter_litert's apt-install action: without the Microsoft apt
+      # sources, with retries and time limits, and from another Ubuntu mirror
+      # when the runner's own one fails (an ubuntu-26.04 image on 2026-12-09
+      # fetched no Ubuntu index at all: "Unable to locate package").
       - name: Install Linux dependencies
-        run: |
-          sudo apt-get update -y
-          sudo apt-get install -y ninja-build libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb
+        uses: ./.github/actions/apt-install
+        with:
+          packages: ninja-build libgtk-3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev xvfb
 
       - uses: subosito/flutter-action@v2
         with:
@@ -588,7 +609,9 @@ jobs:
       - name: Cache model files
         uses: actions/cache@v6
         with:
-          path: example/assets/cat_detection/models
+          path: |
+            example/assets/cat_detection/models
+            example/assets/animal_detection/models
           key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
 
       # The package ships no model files. Mode A: with no flags the command
@@ -609,7 +632,10 @@ jobs:
             echo "::warning::download_models attempt $try failed; retrying in 30 s"
             sleep 30
           done
-          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+          # The two cat files in its folder, the four animal_detection files in
+          # animal_detection's folder (shared with that package).
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 2
+          test "$(ls assets/animal_detection/models/*.tflite | wc -l)" -eq 4
 
       # Linux has the same "Error waiting for a debug connection" bug as
       # macOS/Windows when running multiple test files together. Run sequentially.
@@ -661,6 +687,38 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Provide unzip for flutter-action
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          # Windows images from 20261207 no longer have unzip (Git for Windows
+          # dropped it, actions/runner-images#15504), and flutter-action's
+          # setup.sh unzips the Flutter SDK with it on a cache miss
+          # (subosito/flutter-action#408). This stand-in does it with 7-Zip.
+          if command -v unzip > /dev/null; then echo "unzip: $(command -v unzip)"; exit 0; fi
+          shim="$RUNNER_TEMP/unzip-shim"
+          mkdir -p "$shim"
+          cat > "$shim/unzip" <<'SHIM'
+          #!/bin/bash
+          # Stand-in for `unzip [-q] [-o] <archive> -d <dir>`, all flutter-action uses.
+          archive=""; dest="."
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -d) dest="$2"; shift 2 ;;
+              -*) shift ;;
+              *) archive="$1"; shift ;;
+            esac
+          done
+          mkdir -p "$dest"
+          if [ -x "/c/Program Files/7-Zip/7z.exe" ]; then
+            exec "/c/Program Files/7-Zip/7z.exe" x -y -bso0 -bsp0 "$archive" "-o$dest"
+          fi
+          exec /c/Windows/System32/tar.exe -xf "$archive" -C "$dest"
+          SHIM
+          chmod +x "$shim/unzip"
+          cygpath -w "$shim" >> "$GITHUB_PATH"
+          echo "unzip stand-in installed in $shim"
+
       - uses: subosito/flutter-action@v2
         with:
           channel: ${{ matrix.flutter-channel }}
@@ -692,7 +750,9 @@ jobs:
       - name: Cache model files
         uses: actions/cache@v6
         with:
-          path: example/assets/cat_detection/models
+          path: |
+            example/assets/cat_detection/models
+            example/assets/animal_detection/models
           key: cat_detection-models-${{ hashFiles('lib/src/model_loading/cat_detection_model_manifest.dart') }}
 
       # The package ships no model files. Mode A: with no flags the command
@@ -713,7 +773,10 @@ jobs:
             echo "::warning::download_models attempt $try failed; retrying in 30 s"
             sleep 30
           done
-          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 6
+          # The two cat files in its folder, the four animal_detection files in
+          # animal_detection's folder (shared with that package).
+          test "$(ls assets/cat_detection/models/*.tflite | wc -l)" -eq 2
+          test "$(ls assets/animal_detection/models/*.tflite | wc -l)" -eq 4
 
       # Windows has the same "Error waiting for a debug connection" bug as
       # macOS when running multiple test files together. Run sequentially.

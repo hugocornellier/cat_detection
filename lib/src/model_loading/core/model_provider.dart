@@ -24,9 +24,14 @@ enum _Mode { bundled, download, bundledThenDownload, custom }
 /// Subclasses add the package's manifest and exception type.
 abstract class ModelProvider {
   /// Reads files from the app's assets only; never uses the network.
+  ///
+  /// Without [directory], each file comes from its default folder
+  /// ([ModelManifest.bundledDirectoryOf]; a file of another package from
+  /// that package's folder, then from [ModelManifest.bundledDirectory]).
+  /// With [directory], every file comes from that one folder.
   ModelProvider.bundled(this.manifest, {String? directory, AssetBundle? bundle})
     : _mode = _Mode.bundled,
-      _directory = _trimSlash(directory ?? manifest.bundledDirectory),
+      _directory = directory == null ? null : _trimSlash(directory),
       _bundle = bundle,
       _hosts = null,
       allowedModels = null,
@@ -49,7 +54,7 @@ abstract class ModelProvider {
     Duration timeout = const Duration(seconds: 30),
     http.Client? httpClient,
   }) : _mode = _Mode.download,
-       _directory = manifest.bundledDirectory,
+       _directory = null,
        _bundle = null,
        _hosts = hosts == null ? null : List.unmodifiable(hosts),
        allowedModels = _checkAllowed(manifest, allowedModels),
@@ -63,7 +68,8 @@ abstract class ModelProvider {
        _custom = null;
 
   /// Uses the bundled copy of a file when the app has one, and downloads
-  /// the others (only those in [allowedModels], when given).
+  /// the others (only those in [allowedModels], when given). [directory]
+  /// works as in [ModelProvider.bundled].
   ModelProvider.bundledThenDownload(
     this.manifest, {
     String? directory,
@@ -75,7 +81,7 @@ abstract class ModelProvider {
     Duration timeout = const Duration(seconds: 30),
     http.Client? httpClient,
   }) : _mode = _Mode.bundledThenDownload,
-       _directory = _trimSlash(directory ?? manifest.bundledDirectory),
+       _directory = directory == null ? null : _trimSlash(directory),
        _bundle = bundle,
        _hosts = hosts == null ? null : List.unmodifiable(hosts),
        allowedModels = _checkAllowed(manifest, allowedModels),
@@ -94,7 +100,7 @@ abstract class ModelProvider {
     this.manifest,
     Future<Uint8List> Function(String file) load,
   ) : _mode = _Mode.custom,
-      _directory = manifest.bundledDirectory,
+      _directory = null,
       _bundle = null,
       _hosts = null,
       allowedModels = null,
@@ -114,7 +120,10 @@ abstract class ModelProvider {
   final Set<String>? allowedModels;
 
   final _Mode _mode;
-  final String _directory;
+
+  /// The one folder every bundled file comes from, or null for each file's
+  /// default folder.
+  final String? _directory;
   final AssetBundle? _bundle;
   final List<String>? _hosts;
   final String? _cacheDirectory;
@@ -306,14 +315,7 @@ abstract class ModelProvider {
     final name = entry.name;
     final cached = await _readCache(entry);
     if (cached != null) return cached;
-    final prefix = [
-      if (bundledFirst)
-        ModelAttempt(
-          host: 'bundle',
-          reason: ModelErrorReason.notBundled,
-          detail: '$_directory/$name is not in the app bundle.',
-        ),
-    ];
+    final prefix = [if (bundledFirst) ..._bundleAttempts(name)];
     final Uint8List bytes;
     try {
       bytes = await _fetcher!.fetch(entry, sourcesFor(name), onBytes: onBytes);
@@ -389,10 +391,40 @@ abstract class ModelProvider {
     );
   }
 
+  /// The folders a bundled [file] is looked for in, in order: [_directory]
+  /// alone when set, else the file's default folder and then the package's
+  /// own folder.
+  List<String> _bundleFolders(String file) {
+    final directory = _directory;
+    if (directory != null) return [directory];
+    final primary = manifest.bundledDirectoryOf(file);
+    return [
+      primary,
+      if (primary != manifest.bundledDirectory) manifest.bundledDirectory,
+    ];
+  }
+
+  List<ModelAttempt> _bundleAttempts(String file) => [
+    for (final folder in _bundleFolders(file))
+      ModelAttempt(
+        host: 'bundle',
+        reason: ModelErrorReason.notBundled,
+        detail: '$folder/$file is not in the app bundle.',
+      ),
+  ];
+
   Future<Uint8List?> _loadBundled(String file) async {
+    for (final folder in _bundleFolders(file)) {
+      final bytes = await _loadAsset('$folder/$file');
+      if (bytes != null) return bytes;
+    }
+    return null;
+  }
+
+  Future<Uint8List?> _loadAsset(String path) async {
     final ByteData data;
     try {
-      data = await _assets.load('$_directory/$file');
+      data = await _assets.load(path);
     } catch (_) {
       return null;
     }
@@ -404,7 +436,6 @@ abstract class ModelProvider {
   bool _bundledAssetsLoaded = false;
 
   Future<bool> _isBundled(String file) async {
-    final path = '$_directory/$file';
     if (!_bundledAssetsLoaded) {
       _bundledAssetsLoaded = true;
       try {
@@ -415,7 +446,9 @@ abstract class ModelProvider {
       }
     }
     final listed = _bundledAssets;
-    if (listed != null) return listed.contains(path);
+    if (listed != null) {
+      return _bundleFolders(file).any((f) => listed.contains('$f/$file'));
+    }
     return await _loadBundled(file) != null;
   }
 
@@ -431,41 +464,40 @@ abstract class ModelProvider {
   }
 
   ModelException _notBundled(String file) {
-    final attempts = [
-      ModelAttempt(
-        host: 'bundle',
-        reason: ModelErrorReason.notBundled,
-        detail: '$_directory/$file is not in the app bundle.',
-      ),
-    ];
-    final defaultDirectory = _directory == manifest.bundledDirectory;
+    final folders = _bundleFolders(file);
+    final folder = folders.first;
+    // download_models writes the file to its default folder unless told
+    // otherwise with --out.
+    final defaultDirectory = folder == manifest.bundledDirectoryOf(file);
+    final owner = manifest.require(file).package;
+    final shared = defaultDirectory && owner != manifest.package
+        ? '\n$file is a file of $owner, so $folder/ is shared with that '
+              'package: an app that uses both bundles the file once.'
+        : '';
+    final where = folders.length == 1
+        ? '$folder/$file is not'
+        : 'neither ${folders.map((f) => '$f/$file').join(' nor ')} is';
     return createException(
       reason: ModelErrorReason.notBundled,
       file: file,
-      attempts: List.unmodifiable(attempts),
+      attempts: List.unmodifiable(_bundleAttempts(file)),
       message:
-          '$file: no bundled copy ($_directory/$file is not an asset of this '
-          'app).\n'
+          '$file: no bundled copy ($where an asset of this app).\n'
           'Bundle it: run `${manifest.downloadCommand([file])}'
-          '${defaultDirectory ? '' : ' --out $_directory'}` in the app '
+          '${defaultDirectory ? '' : ' --out $folder'}` in the app '
           'folder (or `dart run ${manifest.package}:download_models` to '
           'bundle every file your code uses), make sure pubspec.yaml lists '
           'the folder under flutter: assets:\n'
-          '    - $_directory/\n'
+          '    - $folder/\n'
           'then rebuild the app (a hot reload does not add assets). Or '
           'download it at run time with ${manifest.modelsClass}.download() '
-          'or ${manifest.modelsClass}.bundledThenDownload().',
+          'or ${manifest.modelsClass}.bundledThenDownload().$shared',
     );
   }
 
   ModelException _notAllowed(String file, {required bool bundledFirst}) {
     final attempts = [
-      if (bundledFirst)
-        ModelAttempt(
-          host: 'bundle',
-          reason: ModelErrorReason.notBundled,
-          detail: '$_directory/$file is not in the app bundle.',
-        ),
+      if (bundledFirst) ..._bundleAttempts(file),
       ModelAttempt(
         host: 'allowedModels',
         reason: ModelErrorReason.notAllowed,

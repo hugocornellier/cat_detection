@@ -6,7 +6,8 @@
 //
 // First bundle one file (mode B, `--models`):
 //   dart run cat_detection:download_models --models superanimal_ssdlite_float16.tflite
-// then run it with chromedriver on port 4444:
+// (an animal_detection file, so it goes to assets/animal_detection/models/,
+// the folder animal_detection itself uses), then run it with chromedriver on port 4444:
 //   flutter drive --profile --driver=test_driver/integration_test.dart \
 //     --target=integration_test/model_loading_web_test.dart \
 //     -d web-server --browser-name=chrome
@@ -19,7 +20,11 @@
 // in the browser too.
 // ignore_for_file: implementation_imports
 
+import 'package:animal_detection/src/model_loading/animal_detection_model_loading.dart'
+    as animal
+    show AnimalModels;
 import 'package:cat_detection/src/model_loading/cat_detection_model_loading.dart';
+import 'package:flutter/services.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,6 +60,12 @@ final String huggingFaceHost = CatModels.defaultHosts.firstWhere(
 
 const Duration _noHang = Duration(minutes: 3);
 
+/// The asset folder of this package's own files.
+const String catFolder = 'assets/cat_detection/models';
+
+/// The asset folder of the animal_detection files: animal_detection's own.
+const String animalFolder = 'assets/animal_detection/models';
+
 void expectVerified(String name, Uint8List bytes) {
   final entry = CatModels.files.firstWhere((f) => f.name == name);
   expect(bytes.length, entry.sizeBytes, reason: name);
@@ -83,6 +94,40 @@ void main() {
       expectVerified(bundledFile, await models.load(bundledFile));
     });
 
+    test('it is bundled once, in animal_detection\'s folder', () async {
+      final assets = (await AssetManifest.loadFromAssetBundle(
+        rootBundle,
+      )).listAssets();
+      expect(assets.where((a) => a.endsWith('.tflite')), [
+        '$animalFolder/$bundledFile',
+      ]);
+      expect(
+        CatModels.files.firstWhere((f) => f.name == bundledFile).package,
+        'animal_detection',
+      );
+      // animal_detection's own provider reads the same copy.
+      expectVerified(
+        bundledFile,
+        await animal.AnimalModels.bundled().load(bundledFile),
+      );
+      // An explicit directory is the only folder.
+      expectVerified(
+        bundledFile,
+        await CatModels.bundled(directory: animalFolder).load(bundledFile),
+      );
+      expect(
+        await CatModels.bundled(directory: catFolder).isAvailable(bundledFile),
+        isFalse,
+      );
+    });
+
+    test('an animal file in the cat folder is the fallback', () async {
+      final bundle = _OldLayoutBundle();
+      final models = CatModels.bundled(bundle: bundle);
+      expectVerified(bundledFile, await models.load(bundledFile));
+      expect(bundle.served, ['$catFolder/$bundledFile']);
+    });
+
     test('an unbundled file fails with notBundled and the fix', () async {
       final error = await _failure(CatModels.bundled().load(downloadFile));
       expect(error.reason, ModelErrorReason.notBundled);
@@ -93,6 +138,15 @@ void main() {
           'dart run cat_detection:download_models --models $downloadFile',
         ),
       );
+      expect(error.message, contains('- $catFolder/\n'));
+      final shared = await _failure(CatModels.bundled().load(classifierFile));
+      expect(shared.reason, ModelErrorReason.notBundled);
+      expect(shared.message, contains('- $animalFolder/\n'));
+      expect(shared.message, contains('shared with that package'));
+      expect(shared.attempts.map((a) => a.detail), [
+        '$animalFolder/$classifierFile is not in the app bundle.',
+        '$catFolder/$classifierFile is not in the app bundle.',
+      ]);
     });
 
     test('a missing asset folder fails with notBundled', () async {
@@ -143,6 +197,22 @@ void main() {
       expect(await models.isAvailable(downloadFile), isTrue);
       await models.clearCache();
       expect(await models.isAvailable(downloadFile), isFalse);
+    });
+
+    test('the browser cache is shared with animal_detection', () async {
+      final client = _CountingClient();
+      addTearDown(client.close);
+      final models = CatModels.download(httpClient: client);
+      expectVerified(
+        classifierFile,
+        await models.load(classifierFile).timeout(_noHang),
+      );
+      expect(client.requests, 1);
+      final owner = animal.AnimalModels.download(httpClient: _ThrowingClient());
+      expect(await owner.isAvailable(classifierFile), isTrue);
+      expectVerified(classifierFile, await owner.load(classifierFile));
+      await owner.remove(classifierFile);
+      expect(await models.isAvailable(classifierFile), isFalse);
     });
 
     test('concurrent loads of one file share one download', () async {
@@ -304,6 +374,24 @@ Future<CatModelException> _failure(Future<Object?> future) async {
 }
 
 /// A real HTTP client that records the URLs it requests.
+/// The app's real asset bundle with the model files in
+/// assets/cat_detection/models/ (the layout before the animal files moved
+/// to their owner's folder) and nothing in assets/animal_detection/models/.
+class _OldLayoutBundle extends CachingAssetBundle {
+  final List<String> served = [];
+
+  @override
+  Future<ByteData> load(String key) async {
+    if (key.startsWith('$catFolder/')) {
+      served.add(key);
+      return rootBundle.load(
+        '$animalFolder/${key.substring(catFolder.length + 1)}',
+      );
+    }
+    throw FlutterError('Unable to load asset: "$key".');
+  }
+}
+
 class _CountingClient extends http.BaseClient {
   final http.Client _inner = http.Client();
   final List<Uri> urls = [];

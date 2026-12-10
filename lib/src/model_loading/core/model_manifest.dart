@@ -36,6 +36,7 @@ class ModelFile {
     required this.version,
     required this.nativeHosts,
     required this.webHosts,
+    this.bundledDirectory,
   });
 
   /// The file name, such as `face_landmark.tflite`.
@@ -62,6 +63,14 @@ class ModelFile {
   /// The default hosts on the web, in order. Every one of them sends CORS
   /// headers.
   final List<ModelHost> webHosts;
+
+  /// The app asset folder this file is bundled in by default, or null for
+  /// the manifest's [ModelManifest.bundledDirectory].
+  ///
+  /// A file a package uses from another package lives in its owner's folder,
+  /// such as `assets/animal_detection/models` for animal_detection's files,
+  /// so an app that uses both packages bundles it once.
+  final String? bundledDirectory;
 
   /// The default hosts on the current kind of platform.
   List<ModelHost> hostsFor({required bool web}) => web ? webHosts : nativeHosts;
@@ -100,8 +109,12 @@ class ModelManifest {
   /// messages.
   final String modelsClass;
 
-  /// The app asset folder that `download_models` writes to and the bundled
-  /// mode reads from, such as `assets/face_detection_tflite/models`.
+  /// The package's own app asset folder, such as
+  /// `assets/face_detection_tflite/models`: `download_models` writes the
+  /// package's own files there and the bundled mode reads them from there.
+  /// A file with its own [ModelFile.bundledDirectory] (a file of another
+  /// package) uses that folder instead, and this one as a fallback (see
+  /// [bundledDirectoryOf]).
   final String bundledDirectory;
 
   /// Every model file the package can load, including files it uses from
@@ -131,6 +144,23 @@ class ModelManifest {
     );
   }
 
+  /// The default asset folder of the file [name]: its
+  /// [ModelFile.bundledDirectory], or else [bundledDirectory].
+  String bundledDirectoryOf(String name) {
+    final own = require(name).bundledDirectory;
+    return own == null ? bundledDirectory : _trimSlash(own);
+  }
+
+  /// Every default asset folder of the package's files, [bundledDirectory]
+  /// first.
+  List<String> get bundledDirectories => List.unmodifiable(<String>{
+    bundledDirectory,
+    for (final file in files) bundledDirectoryOf(file.name),
+  });
+
+  static String _trimSlash(String directory) =>
+      directory.replaceFirst(RegExp(r'/+$'), '');
+
   /// The package's own default hosts (the hosts of its own files), in
   /// order.
   List<String> defaultHosts({required bool web}) {
@@ -148,7 +178,9 @@ class ModelManifest {
   String downloadCommand(Iterable<String> names) =>
       'dart run $package:download_models --models ${names.join(',')}';
 
-  /// The line the app's pubspec.yaml needs (under `flutter:` `assets:`).
+  /// The line the app's pubspec.yaml needs (under `flutter:` `assets:`)
+  /// for the package's own folder. See [bundledDirectories] for every
+  /// folder.
   String get pubspecAssetLine => '    - $bundledDirectory/';
 
   /// The URLs to try for [name], in order.
