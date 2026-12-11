@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 import 'package:animal_detection/animal_detection.dart';
 import 'package:animal_detection/animal_detection_core.dart';
+import '../cat_model_files.dart';
 import '../types.dart';
 
 /// In-isolate implementation of the cat detection pipeline.
@@ -124,8 +125,8 @@ class CatDetectorCore {
   /// Initializes the detector from pre-loaded model bytes.
   ///
   /// Called by the worker isolate that [CatDetector] spawns. All model bytes
-  /// are loaded (and downloaded, if needed) on the main isolate and transferred
-  /// in, since `rootBundle` is not available here.
+  /// are loaded on the main isolate (see `CatModels`) and transferred in,
+  /// since `rootBundle` is not available here.
   Future<void> initializeFromBuffers({
     Uint8List? localizerBytes,
     Uint8List? landmarkBytes,
@@ -200,8 +201,7 @@ class CatDetectorCore {
 
       _localizer = FaceLocalizerModel(
         inputSize: 224,
-        modelPath:
-            'packages/cat_detection/assets/models/cat_face_localizer.tflite',
+        modelPath: catFaceLocalizerModelFile,
       );
       if (useCompiledModel) {
         try {
@@ -218,8 +218,7 @@ class CatDetectorCore {
           _localizer!.dispose();
           _localizer = FaceLocalizerModel(
             inputSize: 224,
-            modelPath:
-                'packages/cat_detection/assets/models/cat_face_localizer.tflite',
+            modelPath: catFaceLocalizerModelFile,
           );
           await _localizer!.initializeFromBuffer(
             localizerBytes,
@@ -238,8 +237,7 @@ class CatDetectorCore {
       _lm = LandmarkModelRunnerBase(
         inputSize: _landmarkInputSize,
         numLandmarks: numCatLandmarks,
-        modelPath:
-            'packages/cat_detection/assets/models/cat_face_landmarks_full.tflite',
+        modelPath: catLandmarkModelFile(landmarkModel),
         poolSize: interpreterPoolSize,
       );
       if (useCompiledModel) {
@@ -258,8 +256,7 @@ class CatDetectorCore {
           _lm = LandmarkModelRunnerBase(
             inputSize: _landmarkInputSize,
             numLandmarks: numCatLandmarks,
-            modelPath:
-                'packages/cat_detection/assets/models/cat_face_landmarks_full.tflite',
+            modelPath: catLandmarkModelFile(landmarkModel),
             poolSize: interpreterPoolSize,
           );
           await _lm!.initializeFromBuffer(

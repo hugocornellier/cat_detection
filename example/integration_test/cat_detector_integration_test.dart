@@ -441,8 +441,8 @@ void main() {
       // for a model of a different resolution, this fails immediately instead of
       // silently degrading accuracy. Keep in sync with
       // CatDetector._landmarkInputSize.
-      final interpreter = await Interpreter.fromAsset(
-        'packages/cat_detection/assets/models/cat_face_landmarks_full.tflite',
+      final interpreter = Interpreter.fromBuffer(
+        await CatModels.bundled().load('cat_face_landmarks_full.tflite'),
       );
       try {
         expect(interpreter.getInputTensor(0).shape, [1, 384, 384, 3]);
@@ -455,8 +455,8 @@ void main() {
     testWidgets('bundled face localizer native input shape is 224x224', (
       tester,
     ) async {
-      final interpreter = await Interpreter.fromAsset(
-        'packages/cat_detection/assets/models/cat_face_localizer.tflite',
+      final interpreter = Interpreter.fromBuffer(
+        await CatModels.bundled().load('cat_face_localizer.tflite'),
       );
       try {
         expect(interpreter.getInputTensor(0).shape, [1, 224, 224, 3]);

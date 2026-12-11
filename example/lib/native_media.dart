@@ -16,6 +16,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:sensors_plus/sensors_plus.dart';
 import 'package:video_player/video_player.dart';
 
+import 'main.dart' show exampleModels;
+
 const Color _bodyColor = Color(0xFFFF9800);
 const Color _poseColor = Color(0xFF00E676);
 const int _cameraMaxDimension = 640;
@@ -265,6 +267,7 @@ class _LiveCameraScreenState extends State<LiveCameraScreen> {
       landmarkModel: CatLandmarkModel.full,
       performanceConfig: const PerformanceConfig.xnnpack(),
       useCompiledModel: useCompiledModel,
+      models: exampleModels,
     );
   }
 
@@ -863,6 +866,7 @@ class _VideoFileScreenState extends State<VideoFileScreen> {
       landmarkModel: CatLandmarkModel.full,
       performanceConfig: const PerformanceConfig.xnnpack(),
       useCompiledModel: useCompiledModel,
+      models: exampleModels,
     );
   }
 

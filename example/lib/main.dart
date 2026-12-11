@@ -11,6 +11,12 @@ import 'package:cat_detection/cat_detection.dart';
 
 import 'native_media.dart';
 
+/// Where the example gets its model files: the copies bundled with
+/// `dart run cat_detection:download_models`, and a verified, cached download
+/// for any other file. One instance, so concurrent loads of a file share one
+/// download.
+final CatModels exampleModels = CatModels.bundledThenDownload();
+
 void main() {
   runApp(const CatDetectionApp());
 }
@@ -234,41 +240,40 @@ class _StillImageScreenState extends State<StillImageScreen> {
     try {
       await _detector?.dispose();
 
-      if (_poseModel == AnimalPoseModel.hrnet) {
-        final cached = await CatDetector.isHrnetCached();
-        if (!cached) {
-          setState(() {
-            _isDownloading = true;
-            _downloadStatus = 'Downloading HRNet model...';
-          });
-        }
-      }
-
       final detector = CatDetector(
         mode: _detectionMode,
         poseModel: _poseModel,
         landmarkModel: CatLandmarkModel.full,
       );
-      await detector.initialize(
-        onDownloadProgress: (model, received, total) {
-          if (!mounted) return;
-          final mb = (received / 1024 / 1024).toStringAsFixed(1);
-          final totalMb = total > 0
-              ? (total / 1024 / 1024).toStringAsFixed(1)
-              : '?';
-          final String name;
-          if (model.contains('hrnet')) {
-            name = 'HRNet';
-          } else if (model.contains('256')) {
-            name = '256px';
-          } else {
-            name = '320px';
-          }
-          setState(() {
-            _downloadStatus = 'Downloading $name model: $mb / $totalMb MB';
-          });
-        },
+
+      // Models bundled with `dart run cat_detection:download_models` are read
+      // from the app's assets; any other file (for example the HRNet pose
+      // model when the app bundles only the smaller models) is downloaded
+      // once, verified and cached. Downloading ahead of initialize() shows
+      // the progress.
+      final files = CatDetector.modelFilesFor(
+        mode: _detectionMode,
+        poseModel: _poseModel,
+        landmarkModel: CatLandmarkModel.full,
       );
+      if ((await exampleModels.missing(files)).isNotEmpty) {
+        await exampleModels.download(
+          files,
+          onProgress: (progress) {
+            if (!mounted) return;
+            final mb = (progress.bytes / 1024 / 1024).toStringAsFixed(1);
+            final totalMb = (progress.totalBytes / 1024 / 1024).toStringAsFixed(
+              1,
+            );
+            setState(() {
+              _isDownloading = true;
+              _downloadStatus =
+                  'Downloading ${progress.file}: $mb / $totalMb MB';
+            });
+          },
+        );
+      }
+      await detector.initialize(models: exampleModels);
       _detector = detector;
 
       if (!mounted) return;

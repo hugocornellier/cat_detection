@@ -4,8 +4,23 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:flutter_litert/native.dart';
 import 'package:opencv_dart/opencv_dart.dart' as cv;
-import 'package:animal_detection/animal_detection.dart';
+// animal_detection's model loading names are hidden: this package has its own
+// copies (CatModels covers the animal_detection files it uses).
+import 'package:animal_detection/animal_detection.dart'
+    hide
+        AnimalModelException,
+        AnimalModels,
+        ModelAttempt,
+        ModelDownloadProgress,
+        ModelDownloadProgressCallback,
+        ModelErrorReason,
+        ModelException,
+        ModelFile,
+        ModelHost;
 
+import 'cat_model_files.dart';
+import 'model_loading/cat_detection_models.dart';
+import 'model_notice.dart';
 import 'types.dart';
 import 'isolate/cat_detector_core.dart';
 
@@ -73,8 +88,8 @@ class _IsolateStartupData {
 /// On-device cat detection using a unified multi-stage TensorFlow Lite pipeline.
 ///
 /// Inference runs in a background isolate that this class owns, so the pipeline
-/// never blocks the UI thread. Model assets are loaded (and downloaded, when
-/// needed) on the main isolate and transferred into the worker during
+/// never blocks the UI thread. Model files are loaded on the main isolate
+/// (from where [CatModels] says) and transferred into the worker during
 /// [initialize].
 ///
 /// Supports three modes:
@@ -85,8 +100,10 @@ class _IsolateStartupData {
 ///
 /// Usage:
 /// ```dart
+/// // First, in the app folder: dart run cat_detection:download_models
+/// // (bundles the model files your code uses; see the README).
 /// final detector = CatDetector(mode: CatDetectionMode.full);
-/// await detector.initialize();
+/// await detector.initialize(); // = models: CatModels.bundled()
 /// final cats = await detector.detect(imageBytes);
 /// await detector.dispose();
 /// ```
@@ -196,6 +213,8 @@ class CatDetector {
   _CatDetectorWorker? _worker;
 
   /// Creates and initializes a cat detector in one step.
+  ///
+  /// [models] says where the model files come from; see [initialize].
   static Future<CatDetector> create({
     CatDetectionMode mode = CatDetectionMode.full,
     AnimalPoseModel poseModel = AnimalPoseModel.rtmpose,
@@ -206,7 +225,7 @@ class CatDetector {
     PerformanceConfig performanceConfig = const PerformanceConfig(),
     PerformanceConfig? landmarkPerformanceConfig,
     double minSpeciesConfidence = 0.0,
-    void Function(String model, int received, int total)? onDownloadProgress,
+    CatModels? models,
     bool useCompiledModel = true,
     Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
     Precision precision = Precision.fp32,
@@ -223,7 +242,7 @@ class CatDetector {
       minSpeciesConfidence: minSpeciesConfidence,
     );
     await detector.initialize(
-      onDownloadProgress: onDownloadProgress,
+      models: models,
       useCompiledModel: useCompiledModel,
       accelerators: accelerators,
       precision: precision,
@@ -250,20 +269,37 @@ class CatDetector {
   /// Returns true if the detector has been initialized and is ready to use.
   bool get isInitialized => isReady;
 
-  /// Returns true if the HRNet model is already cached locally.
-  static Future<bool> isHrnetCached() => ModelDownloader.isHrnetCached();
+  /// Model files a detector with these settings loads: the cat face localizer
+  /// and face landmark model in `full` and `faceOnly` modes, plus
+  /// animal_detection's body detector, species classifier and the pose model
+  /// of [poseModel] in `full` and `poseOnly` modes. Use it to choose what to
+  /// bundle (`dart run cat_detection:download_models --models ...`), or with
+  /// [CatModels.missing] and [CatModels.download] to download them ahead of
+  /// time with progress.
+  static List<String> modelFilesFor({
+    CatDetectionMode mode = CatDetectionMode.full,
+    AnimalPoseModel poseModel = AnimalPoseModel.rtmpose,
+    CatLandmarkModel landmarkModel = CatLandmarkModel.full,
+  }) => catModelFilesFor(
+    mode: mode,
+    poseModel: poseModel,
+    landmarkModel: landmarkModel,
+  );
 
-  /// Loads TensorFlow Lite models and spawns the background detection isolate.
+  /// Loads the models and spawns the background detection isolate.
   ///
-  /// Must be called before [detect] or [detectFromMat]. Model assets are read on
-  /// the main isolate (where `rootBundle` is available) and transferred into the
-  /// worker, so this takes 100-500ms depending on the device.
+  /// Must be called before [detect] or [detectFromMat].
   ///
-  /// When [poseModel] is [AnimalPoseModel.hrnet], the HRNet model (~54.6 MB) is
-  /// downloaded from GitHub Releases on first use and cached locally.
+  /// [models] says where the model files come from; the default,
+  /// [CatModels.bundled], reads the files the app bundled with
+  /// `dart run cat_detection:download_models`. Use [CatModels.download] to
+  /// download them at run time instead, or [CatModels.bundledThenDownload] or
+  /// [CatModels.custom]. Only the files of this configuration
+  /// ([modelFilesFor]) are loaded, including the animal_detection files of the
+  /// body modes. A file that cannot be loaded throws a [CatModelException].
   ///
-  /// [onDownloadProgress] is called during any model download with
-  /// (modelName, bytesReceived, totalBytes).
+  /// The bytes are read on the calling isolate and transferred into the
+  /// worker.
   ///
   /// [useCompiledModel] opts every active stage into LiteRT Next CompiledModel.
   /// It defaults on; pass false to keep every stage on the Interpreter.
@@ -271,7 +307,7 @@ class CatDetector {
   /// to fp32. Every compiled graph is numerically checked; an unsafe graph
   /// falls back stage-by-stage rather than returning corrupted detections.
   Future<void> initialize({
-    void Function(String model, int received, int total)? onDownloadProgress,
+    CatModels? models,
     bool useCompiledModel = true,
     Set<Accelerator> accelerators = const {Accelerator.gpu, Accelerator.cpu},
     Precision precision = Precision.fp32,
@@ -280,85 +316,55 @@ class CatDetector {
       await dispose();
     }
 
-    final bool needsFace =
-        mode == CatDetectionMode.full || mode == CatDetectionMode.faceOnly;
-    final bool needsBody =
-        mode == CatDetectionMode.full || mode == CatDetectionMode.poseOnly;
+    registerCatModelNotice();
+    final source = models ?? CatModels.bundled();
+    final bool needsFace = catModeNeedsFace(mode);
+    final bool needsBody = catModeNeedsBody(mode);
 
-    // Face pipeline assets
-    TransferableTypedData? localizerTtd;
-    TransferableTypedData? landmarkTtd;
-
-    if (needsFace) {
-      const localizerPath =
-          'packages/cat_detection/assets/models/cat_face_localizer.tflite';
-      const landmarkPath =
-          'packages/cat_detection/assets/models/cat_face_landmarks_full.tflite';
-
-      final results = await Future.wait([
-        rootBundle.load(localizerPath),
-        rootBundle.load(landmarkPath),
-      ]);
-
-      localizerTtd = TransferableTypedData.fromList([
-        results[0].buffer.asUint8List(),
-      ]);
-      landmarkTtd = TransferableTypedData.fromList([
-        results[1].buffer.asUint8List(),
-      ]);
+    // Only the files this configuration uses, loaded concurrently. The species
+    // mapping is a data file bundled with this package: package-local rather
+    // than animal_detection's, it maps only the cat block and the near-miss
+    // block, so every other ImageNet class resolves to `unknown_animal` and is
+    // dropped by the species gate.
+    final files = modelFilesFor(
+      mode: mode,
+      poseModel: poseModel,
+      landmarkModel: landmarkModel,
+    );
+    final results = await Future.wait<Object>([
+      for (final file in files) source.load(file),
+      if (needsBody) rootBundle.loadString(catSpeciesMappingAsset),
+    ]);
+    final bytes = <String, Uint8List>{
+      for (var i = 0; i < files.length; i++) files[i]: results[i] as Uint8List,
+    };
+    TransferableTypedData? transferable(String file) {
+      final data = bytes[file];
+      return data == null ? null : TransferableTypedData.fromList([data]);
     }
 
-    // Body pipeline assets
-    TransferableTypedData? bodyDetectorTtd;
-    TransferableTypedData? classifierTtd;
-    String? speciesMappingJson;
-    TransferableTypedData? poseModelTtd;
+    // Face pipeline
+    final TransferableTypedData? localizerTtd = needsFace
+        ? transferable(catFaceLocalizerModelFile)
+        : null;
+    final TransferableTypedData? landmarkTtd = needsFace
+        ? transferable(catLandmarkModelFile(landmarkModel))
+        : null;
 
-    if (needsBody) {
-      const bodyDetectorPath =
-          'packages/animal_detection/assets/models/superanimal_ssdlite_float16.tflite';
-      const classifierPath =
-          'packages/animal_detection/assets/models/species_classifier_float16.tflite';
-      // Package-local rather than animal_detection's: this mapping maps only
-      // the cat block and the near-miss block, so every other ImageNet
-      // class resolves to `unknown_animal` and is dropped by the species gate.
-      const speciesMappingPath =
-          'packages/cat_detection/assets/models/species_mapping.json';
-
-      final bodyResults = await Future.wait([
-        rootBundle.load(bodyDetectorPath),
-        rootBundle.load(classifierPath),
-        rootBundle.loadString(speciesMappingPath),
-      ]);
-
-      bodyDetectorTtd = TransferableTypedData.fromList([
-        (bodyResults[0] as ByteData).buffer.asUint8List(),
-      ]);
-      classifierTtd = TransferableTypedData.fromList([
-        (bodyResults[1] as ByteData).buffer.asUint8List(),
-      ]);
-      speciesMappingJson = bodyResults[2] as String;
-
-      if (poseModel == AnimalPoseModel.hrnet) {
-        final hrnetBytes = await ModelDownloader.getHrnetModel(
-          onProgress: onDownloadProgress == null
-              ? null
-              : (received, total) => onDownloadProgress(
-                  ModelDownloader.modelHrnet,
-                  received,
-                  total,
-                ),
-        );
-        poseModelTtd = TransferableTypedData.fromList([hrnetBytes]);
-      } else {
-        const rtmposePath =
-            'packages/animal_detection/assets/models/superanimal_rtmpose_s_float16.tflite';
-        final rtmposeData = await rootBundle.load(rtmposePath);
-        poseModelTtd = TransferableTypedData.fromList([
-          rtmposeData.buffer.asUint8List(),
-        ]);
-      }
-    }
+    // Body pipeline (animal_detection's files)
+    final animalFiles = AnimalDetector.modelFilesFor(poseModel: poseModel);
+    final TransferableTypedData? bodyDetectorTtd = needsBody
+        ? transferable(animalFiles[0])
+        : null;
+    final TransferableTypedData? classifierTtd = needsBody
+        ? transferable(animalFiles[1])
+        : null;
+    final TransferableTypedData? poseModelTtd = needsBody
+        ? transferable(animalFiles[2])
+        : null;
+    final String? speciesMappingJson = needsBody
+        ? results[files.length] as String
+        : null;
 
     final effectivePoolSize =
         (useCompiledModel ||
