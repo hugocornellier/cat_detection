@@ -1,8 +1,46 @@
 import 'dart:convert';
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:cat_detection/src/model_loading/core/model_loading_core.dart';
+import 'package:flutter_litert/model_loading.dart';
+
+/// A fake [ModelFetcher]: [handler] answers every GET.
+class FakeFetcher extends ModelFetcher {
+  FakeFetcher(this.handler);
+
+  final Future<ModelFetchResponse> Function(Uri uri) handler;
+
+  @override
+  Future<ModelFetchResponse> get(Uri uri) => handler(uri);
+}
+
+/// A response with [status] whose body is [bytes], in chunks of [chunkSize]
+/// bytes.
+ModelFetchResponse fakeResponse(
+  List<int> bytes,
+  int status, {
+  int chunkSize = 1000,
+}) => ModelFetchResponse(
+  statusCode: status,
+  contentLength: bytes.length,
+  body: Stream.fromIterable([
+    for (var i = 0; i < bytes.length; i += chunkSize)
+      bytes.sublist(
+        i,
+        i + chunkSize > bytes.length ? bytes.length : i + chunkSize,
+      ),
+  ]),
+);
+
+/// What a fetcher throws when there is no response (a refused connection).
+class FakeNetworkException implements Exception {
+  const FakeNetworkException(this.message, this.uri);
+
+  final String message;
+  final Uri? uri;
+
+  @override
+  String toString() => 'FakeNetworkException: $message, uri=$uri';
+}
 
 /// Deterministic fake model bytes.
 Uint8List testBytes(int length, int seed) =>
@@ -33,7 +71,7 @@ ModelFile _file(
 }) => ModelFile(
   name: name,
   sizeBytes: testFiles[name]!.length,
-  sha256: sha256.convert(testFiles[name]!).toString(),
+  sha256: sha256Hex(testFiles[name]!),
   description: 'Test file $name.',
   package: package,
   version: 'models-test',
@@ -129,7 +167,7 @@ class TestModels extends ModelProvider {
     super.cacheDirectory,
     super.attemptsPerHost,
     super.timeout,
-    super.httpClient,
+    super.fetcher,
   }) : super.download(testManifest);
 
   TestModels.bundledThenDownload({
@@ -140,7 +178,7 @@ class TestModels extends ModelProvider {
     super.cacheDirectory,
     super.attemptsPerHost,
     super.timeout,
-    super.httpClient,
+    super.fetcher,
   }) : super.bundledThenDownload(testManifest);
 
   TestModels.custom(Future<Uint8List> Function(String file) load)
@@ -169,7 +207,7 @@ class OtherModels extends ModelProvider {
     super.cacheDirectory,
     super.attemptsPerHost,
     super.timeout,
-    super.httpClient,
+    super.fetcher,
   }) : super.download(otherManifest);
 
   @override

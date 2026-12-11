@@ -15,8 +15,8 @@ library;
 
 import 'package:cat_detection/src/cat_model_files.dart';
 import 'package:cat_detection/src/model_loading/cat_detection_model_manifest.dart';
-import 'package:cat_detection/src/model_loading/core/model_usage_scanner.dart';
 import 'package:cat_detection/src/types.dart';
+import 'package:flutter_litert/model_loading_manifest.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const String _rtmpose = 'superanimal_rtmpose_s_float16.tflite';
