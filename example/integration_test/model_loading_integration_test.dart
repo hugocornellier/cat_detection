@@ -165,7 +165,12 @@ void main() {
 
   List<Cat>? bundledResult;
 
-  Future<void> clearDownloads() => CatModels.download().clearCache();
+  // Since core 3.2 clearCache removes only a package's own files: the
+  // animal_detection files CatModels downloads are cleared by AnimalModels.
+  Future<void> clearDownloads() async {
+    await CatModels.download().clearCache();
+    await animal.AnimalModels.download().clearCache();
+  }
 
   group('A: models bundled by download_models --auto', () {
     test('every file the app uses is bundled and verified', () async {

@@ -73,18 +73,19 @@ jobs:
       - name: All unit tests (VM)
         timeout-minutes: 30
         run: flutter test
+      # As cat_detection's own CI: the usage map test imports the
+      # detector's types (animal_detection, dartcv4: dart:ffi), so it runs on
+      # the VM only.
       - name: Model loading unit tests (Chrome)
         timeout-minutes: 15
         run: >-
           flutter test --platform chrome test/model_loading/
           test/cat_detection_models_test.dart
-          test/model_usage_map_test.dart
       - name: Model loading unit tests (Chrome, dart2wasm)
         timeout-minutes: 15
         run: >-
           flutter test --platform chrome --wasm test/model_loading/
           test/cat_detection_models_test.dart
-          test/model_usage_map_test.dart
 
   web:
     name: Model loading Web (${{ matrix.rep }})
@@ -192,7 +193,7 @@ jobs:
         run: |
           OUTPUT=$(flutter test integration_test/model_loading_integration_test.dart -d macos 2>&1) || true
           echo "$OUTPUT"
-          if echo "$OUTPUT" | grep -q "Some tests failed" || ! echo "$OUTPUT" | grep -qE "tests passed"; then
+          if echo "$OUTPUT" | grep -qaiE "some tests failed|[1-9][0-9]* tests? failed|passed, [1-9][0-9]* failed|\(failed\)" || ! echo "$OUTPUT" | grep -qaE "All tests passed|[1-9][0-9]* tests? passed"; then
             echo "::error::model_loading_integration_test failed"
             exit 1
           fi
@@ -481,7 +482,7 @@ jobs:
         run: |
           OUTPUT=$(xvfb-run flutter test integration_test/model_loading_integration_test.dart -d linux 2>&1) || true
           echo "$OUTPUT"
-          if echo "$OUTPUT" | grep -q "Some tests failed" || ! echo "$OUTPUT" | grep -qE "tests passed"; then
+          if echo "$OUTPUT" | grep -qaiE "some tests failed|[1-9][0-9]* tests? failed|passed, [1-9][0-9]* failed|\(failed\)" || ! echo "$OUTPUT" | grep -qaE "All tests passed|[1-9][0-9]* tests? passed"; then
             echo "::error::model_loading_integration_test failed"
             exit 1
           fi
@@ -572,7 +573,7 @@ jobs:
         run: |
           OUTPUT=$(flutter test integration_test/model_loading_integration_test.dart -d windows 2>&1) || true
           echo "$OUTPUT"
-          if echo "$OUTPUT" | grep -q "Some tests failed" || ! echo "$OUTPUT" | grep -qE "tests passed"; then
+          if echo "$OUTPUT" | grep -qaiE "some tests failed|[1-9][0-9]* tests? failed|passed, [1-9][0-9]* failed|\(failed\)" || ! echo "$OUTPUT" | grep -qaE "All tests passed|[1-9][0-9]* tests? passed"; then
             echo "::error::model_loading_integration_test failed"
             exit 1
           fi
