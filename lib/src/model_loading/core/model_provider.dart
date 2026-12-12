@@ -1,19 +1,19 @@
 /// Where a package gets its model files: the app's bundled assets, a
 /// download, both, or the app's own loader.
 ///
-/// Each package exposes a subclass (`FaceModels`, `AnimalModels`, ...) with
-/// the four constructors; its detectors call [ModelProvider.load].
+/// Each package exposes a subclass (such as `MyModels`) with the four
+/// constructors; its detectors call [ModelProvider.load].
 library;
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' as http;
 
 import 'model_cache.dart';
 import 'model_errors.dart';
 import 'model_fetch.dart';
+import 'model_http.dart';
 import 'model_manifest.dart';
 import 'model_progress.dart';
 
@@ -36,7 +36,7 @@ abstract class ModelProvider {
       _hosts = null,
       allowedModels = null,
       _cacheDirectory = null,
-      _fetcher = null,
+      _downloader = null,
       _custom = null;
 
   /// Downloads files on first use and caches them.
@@ -44,7 +44,9 @@ abstract class ModelProvider {
   /// [hosts] replace the default hosts (spread the package's `defaultHosts`
   /// to keep them as fallbacks). [allowedModels], when given, is the only
   /// set of files this provider ever downloads; any other file fails with
-  /// [ModelErrorReason.notAllowed] without touching the network.
+  /// [ModelErrorReason.notAllowed] without touching the network. [fetcher]
+  /// performs every HTTP GET (default: [ModelFetcher.platform], `dart:io`
+  /// natively and the browser's `fetch` on the web).
   ModelProvider.download(
     this.manifest, {
     List<String>? hosts,
@@ -52,15 +54,15 @@ abstract class ModelProvider {
     String? cacheDirectory,
     int attemptsPerHost = 3,
     Duration timeout = const Duration(seconds: 30),
-    http.Client? httpClient,
+    ModelFetcher? fetcher,
   }) : _mode = _Mode.download,
        _directory = null,
        _bundle = null,
        _hosts = hosts == null ? null : List.unmodifiable(hosts),
        allowedModels = _checkAllowed(manifest, allowedModels),
        _cacheDirectory = cacheDirectory,
-       _fetcher = ModelFetcher(
-         httpClient: httpClient,
+       _downloader = ModelDownloader(
+         fetcher: fetcher,
          attemptsPerHost: attemptsPerHost,
          timeout: timeout,
          retryDelay: debugRetryDelay,
@@ -79,15 +81,15 @@ abstract class ModelProvider {
     String? cacheDirectory,
     int attemptsPerHost = 3,
     Duration timeout = const Duration(seconds: 30),
-    http.Client? httpClient,
+    ModelFetcher? fetcher,
   }) : _mode = _Mode.bundledThenDownload,
        _directory = directory == null ? null : _trimSlash(directory),
        _bundle = bundle,
        _hosts = hosts == null ? null : List.unmodifiable(hosts),
        allowedModels = _checkAllowed(manifest, allowedModels),
        _cacheDirectory = cacheDirectory,
-       _fetcher = ModelFetcher(
-         httpClient: httpClient,
+       _downloader = ModelDownloader(
+         fetcher: fetcher,
          attemptsPerHost: attemptsPerHost,
          timeout: timeout,
          retryDelay: debugRetryDelay,
@@ -105,7 +107,7 @@ abstract class ModelProvider {
       _hosts = null,
       allowedModels = null,
       _cacheDirectory = null,
-      _fetcher = null,
+      _downloader = null,
       _custom = load;
 
   /// The wait before the first retry at a host (then doubled). Tests may
@@ -127,7 +129,7 @@ abstract class ModelProvider {
   final AssetBundle? _bundle;
   final List<String>? _hosts;
   final String? _cacheDirectory;
-  final ModelFetcher? _fetcher;
+  final ModelDownloader? _downloader;
   final Future<Uint8List> Function(String file)? _custom;
 
   final Map<String, ModelCache> _caches = {};
@@ -275,15 +277,33 @@ abstract class ModelProvider {
     await _cacheOf(entry).delete(file);
   }
 
-  /// Removes every cached file of this package (including files it uses
-  /// from another package). Bundled files are never removed.
+  /// Removes the cached copies of this package's own model files, and any
+  /// partial download of them left by a crash.
+  ///
+  /// Nothing else is ever deleted: not the other files of a folder passed
+  /// as `cacheDirectory:` (it may be the app's own folder), not the files
+  /// this package uses from another package (that package and the app may
+  /// still need them; [remove] deletes one by name), and never a bundled
+  /// file.
   Future<void> clearCache() async {
     if (!_downloads) return;
-    final seen = <ModelCache>{};
+    final own = <ModelCache, List<String>>{};
     for (final entry in manifest.files) {
-      final cache = _cacheOf(entry);
-      if (seen.add(cache)) await cache.clear();
+      if (entry.package != manifest.package) continue;
+      own.putIfAbsent(_cacheOf(entry), () => []).add(entry.name);
     }
+    for (final MapEntry(key: cache, value: names) in own.entries) {
+      await cache.clear(names);
+    }
+  }
+
+  /// The folder [file] is cached in (null on the web, which uses Cache
+  /// Storage, and in the bundled and custom modes).
+  @visibleForTesting
+  Future<String?> debugCacheDirectory(String file) async {
+    final entry = manifest.require(file);
+    if (!_downloads) return null;
+    return _cacheOf(entry).directoryPath();
   }
 
   Future<Uint8List> _loadDownloaded(
@@ -318,7 +338,11 @@ abstract class ModelProvider {
     final prefix = [if (bundledFirst) ..._bundleAttempts(name)];
     final Uint8List bytes;
     try {
-      bytes = await _fetcher!.fetch(entry, sourcesFor(name), onBytes: onBytes);
+      bytes = await _downloader!.fetch(
+        entry,
+        sourcesFor(name),
+        onBytes: onBytes,
+      );
     } on ModelFetchFailure catch (failure) {
       final attempts = List<ModelAttempt>.unmodifiable([
         ...prefix,
@@ -350,8 +374,9 @@ abstract class ModelProvider {
         message:
             '$name: downloaded and verified, but it could not be stored in '
             'the cache: $e\n'
-            'Free some storage, or pass a writable cacheDirectory to '
-            '${manifest.modelsClass}.download().',
+            'Free some storage, or pass a writable folder as cacheDirectory: '
+            'to ${manifest.modelsClass}.download() or '
+            '${manifest.modelsClass}.bundledThenDownload().',
       );
     }
     return bytes;

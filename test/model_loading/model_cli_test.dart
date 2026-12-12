@@ -5,9 +5,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:cat_detection/src/model_loading/core/model_cli.dart';
+import 'package:cat_detection/src/model_loading/core/model_http.dart';
 
 import 'test_manifest.dart';
 
@@ -30,19 +29,20 @@ void main() {
     await app.delete(recursive: true);
   });
 
-  http.Client serving({int? status, Uint8List? body}) => MockClient((r) async {
-    requests.add(r.url);
-    if (status != null) return http.Response('error', status);
-    final bytes = body ?? testFiles[r.url.pathSegments.last];
-    return bytes == null
-        ? http.Response('missing', 404)
-        : http.Response.bytes(bytes, 200);
-  });
+  ModelFetcher serving({int? status, Uint8List? body}) =>
+      FakeFetcher((r) async {
+        requests.add(r);
+        if (status != null) return fakeResponse(const [], status);
+        final bytes = body ?? testFiles[r.pathSegments.last];
+        return bytes == null
+            ? fakeResponse(const [], 404)
+            : fakeResponse(bytes, 200);
+      });
 
-  Future<int> run(List<String> args, {http.Client? client}) => runModelCli(
+  Future<int> run(List<String> args, {ModelFetcher? fetcher}) => runModelCli(
     args,
     testManifest,
-    httpClient: client ?? serving(),
+    fetcher: fetcher ?? serving(),
     out: out,
     err: err,
     workingDirectory: app.path,
@@ -220,7 +220,7 @@ void main() {
 
     test('a failure exits 1 with every attempt and writes nothing', () async {
       expect(
-        await run(['--models', 'a.tflite'], client: serving(status: 404)),
+        await run(['--models', 'a.tflite'], fetcher: serving(status: 404)),
         cliExitFailure,
       );
       expect(
@@ -235,7 +235,7 @@ void main() {
         await run([
           '--models',
           'gh_only.tflite',
-        ], client: serving(body: Uint8List.fromList([9, 9]))),
+        ], fetcher: serving(body: Uint8List.fromList([9, 9]))),
         cliExitFailure,
       );
       expect(err.toString(), contains('GitHub 3x wrong SHA-256'));
@@ -251,7 +251,7 @@ void main() {
           '--host',
           'https://mirror.example/m/',
           '--host=$hfA',
-        ], client: serving(status: 503)),
+        ], fetcher: serving(status: 503)),
         cliExitFailure,
       );
       expect(requests.map((u) => '$u').toSet(), {

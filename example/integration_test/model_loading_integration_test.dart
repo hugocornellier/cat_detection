@@ -15,17 +15,21 @@
 // The web side of the same checks (the example app is FFI-only) lives in
 // test_harness/model_loading_web.
 
-import 'package:crypto/crypto.dart';
+// sha256Hex is the package's own SHA-256, not part of its public API.
+// ignore_for_file: implementation_imports
+
+import 'dart:io';
+
+import 'package:cat_detection/src/model_loading/core/model_sha256.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:cat_detection/cat_detection.dart';
 import 'package:animal_detection/animal_detection.dart'
     as animal
-    show AnimalModels;
+    show AnimalModels, ModelFetcher, ModelFetchResponse;
+import 'package:path_provider/path_provider.dart';
 
 /// A model file the standard detection loads: animal_detection's body
 /// detector, through CatModels. GitHub only.
@@ -155,11 +159,15 @@ void expectBaseline(List<Cat> cats) {
   );
 }
 
+/// The published size of [name].
+int sizeOf(String name) =>
+    CatModels.files.firstWhere((f) => f.name == name).sizeBytes;
+
 /// Fails unless [bytes] are exactly the published [name].
 void expectVerified(String name, Uint8List bytes) {
   final entry = CatModels.files.firstWhere((f) => f.name == name);
   expect(bytes.length, entry.sizeBytes, reason: name);
-  expect(sha256.convert(bytes).toString(), entry.sha256, reason: name);
+  expect(sha256Hex(bytes), entry.sha256, reason: name);
 }
 
 void main() {
@@ -167,7 +175,12 @@ void main() {
 
   List<Cat>? bundledResult;
 
-  Future<void> clearDownloads() => CatModels.download().clearCache();
+  // CatModels.clearCache() removes only the cat files: the animal_detection
+  // files it downloads are animal_detection's, cleared by AnimalModels.
+  Future<void> clearDownloads() async {
+    await CatModels.download().clearCache();
+    await animal.AnimalModels.download().clearCache();
+  }
 
   group('A: models bundled by download_models --auto', () {
     test('every file the app uses is bundled and verified', () async {
@@ -299,9 +312,8 @@ void main() {
     tearDown(clearDownloads);
 
     test('download with progress, cache, remove and clearCache', () async {
-      final client = _CountingClient();
-      addTearDown(client.close);
-      final models = CatModels.download(httpClient: client);
+      final fetcher = _CountingFetcher();
+      final models = CatModels.download(fetcher: fetcher);
       final names = [testFile, otherFile];
       expect(await models.missing(names), names);
 
@@ -309,6 +321,13 @@ void main() {
       await models.download(names, onProgress: events.add).timeout(_noHang);
       expect(events, isNotEmpty);
       expect(events.last.fraction, 1.0);
+      // The body is streamed: progress moves while each file arrives.
+      for (final name in names) {
+        final partial = events.where(
+          (e) => e.file == name && e.fileBytes < e.fileTotal,
+        );
+        expect(partial.length, greaterThan(1), reason: '$name progress');
+      }
       expect(events.last.bytes, events.last.totalBytes);
       for (var i = 1; i < events.length; i++) {
         expect(
@@ -319,11 +338,24 @@ void main() {
       }
       expect(events.map((e) => e.file).toSet(), names.toSet());
       expect(await models.missing(names), isEmpty);
-      final requests = client.requests;
+      // Each file is stored in its owner's folder of the default app folder:
+      // the animal_detection file where animal_detection keeps it.
+      final sep = Platform.pathSeparator;
+      final catDir = (await models.debugCacheDirectory(otherFile))!;
+      final animalDir = (await models.debugCacheDirectory(testFile))!;
+      expect(catDir, endsWith('${sep}cat_detection${sep}models-v1'));
+      expect(animalDir, endsWith('${sep}animal_detection${sep}models-v1'));
+      expect(
+        await animal.AnimalModels.download().debugCacheDirectory(testFile),
+        animalDir,
+      );
+      expect(File('$catDir$sep$otherFile').lengthSync(), sizeOf(otherFile));
+      expect(File('$animalDir$sep$testFile').lengthSync(), sizeOf(testFile));
+      final requests = fetcher.requests;
       expect(requests, 2);
 
-      // Served from the cache: a client that throws is never used.
-      final offline = CatModels.download(httpClient: _ThrowingClient());
+      // Served from the cache: a fetcher that throws is never used.
+      final offline = CatModels.download(fetcher: _ThrowingFetcher());
       expectVerified(testFile, await offline.load(testFile));
       expectVerified(otherFile, await offline.load(otherFile));
 
@@ -331,41 +363,101 @@ void main() {
       final again = <ModelDownloadProgress>[];
       await models.download(names, onProgress: again.add);
       expect(again.single.fraction, 1.0);
-      expect(client.requests, requests);
+      expect(fetcher.requests, requests);
 
       await models.remove(testFile);
       expect(await models.isAvailable(testFile), isFalse);
       expect(await models.isAvailable(otherFile), isTrue);
+      expect(File('$animalDir$sep$testFile').existsSync(), isFalse);
+
+      // clearCache removes the cat files and partial downloads of them, and
+      // nothing else: not an app file, not animal_detection's files.
+      expectVerified(classifierFile, await models.load(classifierFile));
+      final foreign = File('$catDir${sep}app_file.txt')
+        ..writeAsStringSync('kept');
+      final part = File('$catDir$sep$otherFile.4242.9f3a.part')
+        ..writeAsBytesSync([0]);
       await models.clearCache();
       expect(await models.isAvailable(otherFile), isFalse);
+      expect(File('$catDir$sep$otherFile').existsSync(), isFalse);
+      expect(part.existsSync(), isFalse, reason: 'partial download removed');
+      expect(foreign.readAsStringSync(), 'kept', reason: 'other file kept');
+      foreign.deleteSync();
+      expect(
+        await models.isAvailable(classifierFile),
+        isTrue,
+        reason: 'an animal_detection file is animal_detection\'s to clear',
+      );
+      expect(
+        File('$animalDir$sep$classifierFile').lengthSync(),
+        sizeOf(classifierFile),
+      );
+    });
+
+    test('clearCache keeps the app files of a cacheDirectory folder', () async {
+      // An app folder passed as is, with the app's own files in it.
+      final appFolder = await Directory.systemTemp.createTemp('app_folder_');
+      addTearDown(() => appFolder.delete(recursive: true));
+      String inFolder(String name) =>
+          '${appFolder.path}${Platform.pathSeparator}$name';
+      File(inFolder('notes.txt')).writeAsStringSync('the app own file');
+      Directory(inFolder('photos')).createSync();
+      File(
+        '${inFolder('photos')}${Platform.pathSeparator}$otherFile',
+      ).writeAsBytesSync([7]);
+
+      final fetcher = _CountingFetcher();
+      final models = CatModels.download(
+        cacheDirectory: appFolder.path,
+        fetcher: fetcher,
+      );
+      expect(await models.debugCacheDirectory(otherFile), appFolder.path);
+      await models.download([otherFile]).timeout(_noHang);
+      expect(File(inFolder(otherFile)).existsSync(), isTrue);
+      await models.clearCache();
+      expect(await models.isAvailable(otherFile), isFalse);
+      expect(File(inFolder(otherFile)).existsSync(), isFalse);
+      expect(
+        File(inFolder('notes.txt')).readAsStringSync(),
+        'the app own file',
+      );
+      expect(
+        File(
+          '${inFolder('photos')}${Platform.pathSeparator}$otherFile',
+        ).readAsBytesSync(),
+        [7],
+      );
+      // Downloads work again after clearCache.
+      expectVerified(otherFile, await models.load(otherFile).timeout(_noHang));
+      expect(fetcher.requests, 2);
     });
 
     test('concurrent loads of one file share one download', () async {
-      final client = _CountingClient();
-      addTearDown(client.close);
-      final models = CatModels.download(httpClient: client);
+      final fetcher = _CountingFetcher();
+      final models = CatModels.download(fetcher: fetcher);
       final results = await Future.wait([
         models.load(testFile),
         models.load(testFile),
         models.load(testFile),
       ]).timeout(_noHang);
-      expect(client.requests, 1);
+      expect(fetcher.requests, 1);
       for (final bytes in results) {
         expectVerified(testFile, bytes);
       }
     });
 
     test('the download cache is shared with animal_detection', () async {
-      final client = _CountingClient();
-      addTearDown(client.close);
-      final models = CatModels.download(httpClient: client);
+      final fetcher = _CountingFetcher();
+      final models = CatModels.download(fetcher: fetcher);
       expectVerified(
         classifierFile,
         await models.load(classifierFile).timeout(_noHang),
       );
-      expect(client.requests, 1);
+      expect(fetcher.requests, 1);
       // animal_detection's own provider finds the copy CatModels cached.
-      final owner = animal.AnimalModels.download(httpClient: _ThrowingClient());
+      final owner = animal.AnimalModels.download(
+        fetcher: _AnimalThrowingFetcher(),
+      );
       expect(await owner.isAvailable(classifierFile), isTrue);
       expectVerified(classifierFile, await owner.load(classifierFile));
       await owner.remove(classifierFile);
@@ -383,30 +475,29 @@ void main() {
     tearDown(clearDownloads);
 
     test('one bundled, one downloaded, one excluded (notAllowed)', () async {
-      final client = _CountingClient();
-      addTearDown(client.close);
+      final fetcher = _CountingFetcher();
       final models = CatModels.bundledThenDownload(
         bundle: _SubsetBundle({testFile}),
         allowedModels: {otherFile},
-        httpClient: client,
+        fetcher: fetcher,
       );
 
       expectVerified(testFile, await models.load(testFile));
-      expect(client.requests, 0, reason: 'bundled: no download');
+      expect(fetcher.requests, 0, reason: 'bundled: no download');
 
       expectVerified(otherFile, await models.load(otherFile).timeout(_noHang));
-      expect(client.requests, 1, reason: 'downloaded');
+      expect(fetcher.requests, 1, reason: 'downloaded');
 
       final error = await _failure(models.load(poseFile));
       expect(error.reason, ModelErrorReason.notAllowed);
       expect(error.file, poseFile);
       expect(error.message, contains('excluded'));
-      expect(client.requests, 1, reason: 'excluded: no network');
+      expect(fetcher.requests, 1, reason: 'excluded: no network');
 
       // The detector needs excluded models, so it fails the same way.
       final detection = await _failure(runDetection(models));
       expect(detection.reason, ModelErrorReason.notAllowed);
-      expect(client.requests, 1, reason: 'excluded: still no network');
+      expect(fetcher.requests, 1, reason: 'excluded: still no network');
     });
   });
 
@@ -434,18 +525,80 @@ void main() {
     });
   });
 
+  group('app folder', () {
+    test('the default cache folder of this platform', () async {
+      final sep = Platform.pathSeparator;
+      final tail = '${sep}cat_detection${sep}models-v1';
+      final support = (await getApplicationSupportDirectory()).path;
+      // Printed first, so a failing folder lookup still shows the inputs.
+      // ignore: avoid_print
+      print(
+        'APP FOLDER ${Platform.operatingSystem} inputs: '
+        'path_provider=$support systemTemp=${Directory.systemTemp.path} '
+        'exe=${Platform.resolvedExecutable} '
+        'environment=${Platform.environment.length} variables',
+      );
+      final folder = await CatModels.download().debugCacheDirectory(otherFile);
+      final again = await CatModels.bundledThenDownload().debugCacheDirectory(
+        otherFile,
+      );
+      final animalFolder = await CatModels.download().debugCacheDirectory(
+        testFile,
+      );
+      // ignore: avoid_print
+      print(
+        'APP FOLDER ${Platform.operatingSystem}: core=$folder '
+        'path_provider=$support systemTemp=${Directory.systemTemp.path} '
+        'exe=${Platform.resolvedExecutable}',
+      );
+      expect(folder, isNotNull);
+      expect(again, folder, reason: 'the same in two providers');
+      expect(await CatModels.bundled().debugCacheDirectory(otherFile), isNull);
+      final env = Platform.environment;
+      final String expected;
+      if (Platform.isAndroid || Platform.isIOS || Platform.isMacOS) {
+        // On macOS this is ~/Library/Application Support/<bundle id>, the
+        // id read from the app's Info.plist.
+        expected = support;
+      } else if (Platform.isWindows) {
+        expected = '${env['LOCALAPPDATA']}\\cat_detection_example';
+      } else {
+        final xdg = env['XDG_DATA_HOME'];
+        final base = xdg != null && xdg.startsWith('/')
+            ? xdg
+            : '${env['HOME']}/.local/share';
+        expected = '$base/cat_detection_example';
+      }
+      expect(folder, '$expected$tail');
+      // The animal_detection files: animal_detection's folder in the same
+      // app folder, the one AnimalModels uses.
+      expect(animalFolder, '$expected${sep}animal_detection${sep}models-v1');
+      expect(
+        await animal.AnimalModels.download().debugCacheDirectory(testFile),
+        animalFolder,
+      );
+      if (Platform.isMacOS) {
+        expect(support, endsWith('/com.example.catDetectionExample'));
+      }
+
+      // Writable: the cache can create the folder and a file in it.
+      await Directory(folder!).create(recursive: true);
+      final probe = File('$folder${sep}write_probe.txt');
+      await probe.writeAsString('ok', flush: true);
+      expect(await probe.readAsString(), 'ok');
+      await probe.delete();
+    });
+  });
+
   group('errors and host fallback', () {
     setUp(clearDownloads);
     tearDown(clearDownloads);
 
     test('wrong bytes from a custom host fail with checksumMismatch', () async {
-      final wrong = MockClient(
-        (request) async => http.Response.bytes(List.filled(1000, 7), 200),
-      );
       final models = CatModels.download(
         hosts: const ['https://models.example.com/cat'],
         attemptsPerHost: 2,
-        httpClient: wrong,
+        fetcher: _WrongBytesFetcher(),
       );
       final error = await _failure(models.load(testFile));
       expect(error.reason, ModelErrorReason.checksumMismatch);
@@ -460,50 +613,47 @@ void main() {
     });
 
     test('an unreachable first host falls back to Hugging Face', () async {
-      final client = _CountingClient();
-      addTearDown(client.close);
+      final fetcher = _CountingFetcher();
       final models = CatModels.download(
         hosts: [unreachableHost, huggingFaceHost],
         attemptsPerHost: 1,
-        httpClient: client,
+        fetcher: fetcher,
       );
       expectVerified(otherFile, await models.load(otherFile).timeout(_noHang));
-      expect(client.urls, hasLength(2));
-      expect(client.urls.first.host, '127.0.0.1');
-      expect(client.urls.last.host, 'huggingface.co');
+      expect(fetcher.urls, hasLength(2));
+      expect(fetcher.urls.first.host, '127.0.0.1');
+      expect(fetcher.urls.last.host, 'huggingface.co');
     });
 
     test('a 404 on the first host falls back to Hugging Face', () async {
-      final client = _CountingClient();
-      addTearDown(client.close);
+      final fetcher = _CountingFetcher();
       final models = CatModels.download(
         hosts: [missingFolderHost, huggingFaceHost],
-        httpClient: client,
+        fetcher: fetcher,
       );
       expectVerified(otherFile, await models.load(otherFile).timeout(_noHang));
       // A 404 is not retried: one request per host.
-      expect(client.urls, hasLength(2));
-      expect(client.urls.first.host, 'raw.githubusercontent.com');
-      expect(client.urls.last.host, 'huggingface.co');
+      expect(fetcher.urls, hasLength(2));
+      expect(fetcher.urls.first.host, 'raw.githubusercontent.com');
+      expect(fetcher.urls.last.host, 'huggingface.co');
     });
 
     test('an animal_detection file resolves to its own package host', () async {
       // The cat Hugging Face base stands for "Hugging Face": an included
       // animal_detection file is fetched from animal_detection's repository.
-      final client = _CountingClient();
-      addTearDown(client.close);
+      final fetcher = _CountingFetcher();
       final models = CatModels.download(
         hosts: [unreachableHost, huggingFaceHost],
         attemptsPerHost: 1,
-        httpClient: client,
+        fetcher: fetcher,
       );
       expectVerified(
         classifierFile,
         await models.load(classifierFile).timeout(_noHang),
       );
-      expect(client.urls, hasLength(2));
-      expect(client.urls.last.host, 'huggingface.co');
-      expect(client.urls.last.path, contains('animal_detection-models'));
+      expect(fetcher.urls, hasLength(2));
+      expect(fetcher.urls.last.host, 'huggingface.co');
+      expect(fetcher.urls.last.path, contains('animal_detection-models'));
     });
 
     test('a file no configured host carries fails with notFound', () async {
@@ -562,26 +712,41 @@ class _OldLayoutBundle extends CachingAssetBundle {
   }
 }
 
-/// A real HTTP client that records the URLs it requests.
-class _CountingClient extends http.BaseClient {
-  final http.Client _inner = http.Client();
+/// The built-in fetcher, recording the URLs it requests.
+class _CountingFetcher extends ModelFetcher {
+  final ModelFetcher _inner = ModelFetcher.platform();
   final List<Uri> urls = [];
 
   int get requests => urls.length;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) {
-    urls.add(request.url);
-    return _inner.send(request);
+  Future<ModelFetchResponse> get(Uri uri) {
+    urls.add(uri);
+    return _inner.get(uri);
   }
-
-  @override
-  void close() => _inner.close();
 }
 
-/// A client that fails every request, to prove a load used no network.
-class _ThrowingClient extends http.BaseClient {
+/// A fetcher that fails every request, to prove a load used no network.
+class _ThrowingFetcher extends ModelFetcher {
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) =>
-      throw StateError('network used for ${request.url}');
+  Future<ModelFetchResponse> get(Uri uri) =>
+      throw StateError('network used for $uri');
+}
+
+/// A fetcher that answers every request with 1000 wrong bytes.
+class _WrongBytesFetcher extends ModelFetcher {
+  @override
+  Future<ModelFetchResponse> get(Uri uri) async => ModelFetchResponse(
+    statusCode: 200,
+    contentLength: 1000,
+    body: Stream.value(List.filled(1000, 7)),
+  );
+}
+
+/// [_ThrowingFetcher] for animal_detection's provider: each package has its
+/// own copy of the model loading core, so its own ModelFetcher type.
+class _AnimalThrowingFetcher extends animal.ModelFetcher {
+  @override
+  Future<animal.ModelFetchResponse> get(Uri uri) =>
+      throw StateError('network used for $uri');
 }
