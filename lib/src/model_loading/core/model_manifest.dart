@@ -3,8 +3,8 @@
 ///
 /// Pure Dart, shared by the runtime loader and the `download_models`
 /// command. A package's manifest is generated (see `gen_wrapper.py`); a
-/// package that uses another package's models (cat_detection uses
-/// animal_detection's) lists those files too, each with its owner's hosts.
+/// package that uses another package's models lists those files too, each
+/// with its owner's hosts.
 library;
 
 /// One place that serves model files: `<base>/<file name>`.
@@ -39,7 +39,7 @@ class ModelFile {
     this.bundledDirectory,
   });
 
-  /// The file name, such as `face_landmark.tflite`.
+  /// The file name, such as `detector.tflite`.
   final String name;
 
   /// The exact size in bytes.
@@ -68,8 +68,7 @@ class ModelFile {
   /// the manifest's [ModelManifest.bundledDirectory].
   ///
   /// A file a package uses from another package lives in its owner's folder,
-  /// such as `assets/animal_detection/models` for animal_detection's files,
-  /// so an app that uses both packages bundles it once.
+  /// such as `assets/<owner package>/models`, so an app that uses both packages bundles it once.
   final String? bundledDirectory;
 
   /// The default hosts on the current kind of platform.
@@ -102,15 +101,15 @@ class ModelManifest {
     required this.usage,
   });
 
-  /// The Dart package, such as `face_detection_tflite`.
+  /// The Dart package, such as `my_package`.
   final String package;
 
-  /// The name of the package's models class, such as `FaceModels`, for
+  /// The name of the package's models class, such as `MyModels`, for
   /// messages.
   final String modelsClass;
 
   /// The package's own app asset folder, such as
-  /// `assets/face_detection_tflite/models`: `download_models` writes the
+  /// `assets/my_package/models`: `download_models` writes the
   /// package's own files there and the bundled mode reads them from there.
   /// A file with its own [ModelFile.bundledDirectory] (a file of another
   /// package) uses that folder instead, and this one as a fallback (see
@@ -262,7 +261,7 @@ class ModelUsage {
   });
 
   /// Identifiers whose presence means the app uses the package, usually the
-  /// detector class, such as `FaceDetector`.
+  /// detector class, such as `Detector`.
   final List<String> triggers;
 
   /// Files every user of the package needs.
@@ -272,13 +271,13 @@ class ModelUsage {
   final List<ModelOption> options;
 
   /// Identifiers (`methodName`, `EnumType.value`) that need files wherever
-  /// they appear, such as `getFaceEmbedding` or `FaceDetectionModel.backCamera`.
+  /// they appear, such as `getEmbedding` or `DetectorModel.large`.
   final Map<String, List<String>> tokens;
 }
 
 /// A named parameter of a trigger's constructors or methods that selects
-/// model files, such as `model: FaceDetectionModel.backCamera` or
-/// `enablePose: false`.
+/// model files, such as `model: DetectorModel.large` or
+/// `enableExtra: false`.
 class ModelOption {
   /// Creates an option.
   const ModelOption({
@@ -289,7 +288,7 @@ class ModelOption {
     this.enabledBy,
   });
 
-  /// The parameter name, such as `poseModel`.
+  /// The parameter name, such as `extraModel`.
   final String parameter;
 
   /// The enum type of the parameter, or null for a `bool`.
@@ -304,7 +303,7 @@ class ModelOption {
   final Map<String, List<String>> values;
 
   /// The name of a bool option that must be true for this option to need
-  /// any file (for example `poseModel` only matters when `enablePose` is
+  /// any file (for example `extraModel` only matters when `enableExtra` is
   /// true), or null.
   final String? enabledBy;
 }
