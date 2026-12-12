@@ -75,6 +75,12 @@ final String huggingFaceHost = CatModels.defaultHosts.firstWhere(
 const String _sampleImage = 'integration_test/test_images/cat.jpg';
 const Duration _noHang = Duration(minutes: 3);
 
+/// Each test's own limit. The test package's default of 30 seconds is
+/// shorter than [_noHang]: on a slow Windows runner the first detection took
+/// more than 30 seconds (cat_detection, December 2026), and a test that was
+/// still working failed.
+const Timeout _testTimeout = Timeout(Duration(minutes: 6));
+
 /// Runs the standard detection (full mode: face localizer, face landmarks,
 /// body detector, species classifier and RTMPose on `cat.jpg`, on the CPU)
 /// with [models] (null: the default, [CatModels.bundled]).
@@ -183,7 +189,7 @@ void main() {
       for (final name in names) {
         expectVerified(name, await models.load(name).timeout(_noHang));
       }
-    });
+    }, timeout: _testTimeout);
 
     test(
       'the animal files are bundled once, in animal_detection\'s folder',
@@ -218,17 +224,18 @@ void main() {
           expectVerified(name, await owner.load(name).timeout(_noHang));
         }
       },
+      timeout: _testTimeout,
     );
 
     test('detection works with the bundled models', () async {
       bundledResult = await runDetection(CatModels.bundled()).timeout(_noHang);
       expectBaseline(bundledResult!);
-    });
+    }, timeout: _testTimeout);
 
     test('the default (no models argument) is the bundled mode', () async {
       final result = await runDetection(null).timeout(_noHang);
       expectEquivalent(result, bundledResult, 'default');
-    });
+    }, timeout: _testTimeout);
   });
 
   group('B: only the chosen models bundled (--models)', () {
@@ -239,7 +246,7 @@ void main() {
       ).timeout(_noHang);
       expectEquivalent(result, bundledResult, 'B');
       expect(bundle.served.toSet(), detectionModels);
-    });
+    }, timeout: _testTimeout);
 
     test('an unbundled model fails with notBundled and the fix', () async {
       final models = CatModels.bundled(bundle: _SubsetBundle(detectionModels));
@@ -264,7 +271,7 @@ void main() {
       expect(own.reason, ModelErrorReason.notBundled);
       expect(own.message, contains('- $catFolder/\n'));
       expect(own.message, isNot(contains(animalFolder)));
-    });
+    }, timeout: _testTimeout);
 
     test('an animal file in the cat folder is the fallback', () async {
       // As an app bundled before the animal files moved to their owner's
@@ -275,7 +282,7 @@ void main() {
       expect(bundle.served, ['$catFolder/$testFile']);
       final result = await runDetection(models).timeout(_noHang);
       expectEquivalent(result, bundledResult, 'fallback');
-    });
+    }, timeout: _testTimeout);
 
     test('an explicit directory is the only folder', () async {
       final models = CatModels.bundled(directory: animalFolder);
@@ -284,7 +291,7 @@ void main() {
       final error = await _failure(models.load(otherFile));
       expect(error.reason, ModelErrorReason.notBundled);
       expect(error.message, contains('--out $animalFolder'));
-    });
+    }, timeout: _testTimeout);
 
     test('the real asset bundle reports a missing folder clearly', () async {
       final models = CatModels.bundled(
@@ -294,7 +301,7 @@ void main() {
       final error = await _failure(models.load(testFile));
       expect(error.reason, ModelErrorReason.notBundled);
       expect(error.message, contains('--out assets/cat_detection/not_bundled'));
-    });
+    }, timeout: _testTimeout);
   });
 
   group('C: models downloaded at runtime', () {
@@ -340,7 +347,7 @@ void main() {
       expect(await models.isAvailable(otherFile), isTrue);
       await models.clearCache();
       expect(await models.isAvailable(otherFile), isFalse);
-    });
+    }, timeout: _testTimeout);
 
     test('concurrent loads of one file share one download', () async {
       final fetcher = _CountingFetcher();
@@ -354,7 +361,7 @@ void main() {
       for (final bytes in results) {
         expectVerified(testFile, bytes);
       }
-    });
+    }, timeout: _testTimeout);
 
     test('the download cache is shared with animal_detection', () async {
       final fetcher = _CountingFetcher();
@@ -370,12 +377,12 @@ void main() {
       expectVerified(classifierFile, await owner.load(classifierFile));
       await owner.remove(classifierFile);
       expect(await models.isAvailable(classifierFile), isFalse);
-    });
+    }, timeout: _testTimeout);
 
     test('detection works with downloads into a fresh cache', () async {
       final result = await runDetection(CatModels.download()).timeout(_noHang);
       expectEquivalent(result, bundledResult, 'C');
-    });
+    }, timeout: _testTimeout);
   });
 
   group('D: bundled, downloaded and excluded together', () {
@@ -406,7 +413,7 @@ void main() {
       final detection = await _failure(runDetection(models));
       expect(detection.reason, ModelErrorReason.notAllowed);
       expect(fetcher.requests, 1, reason: 'excluded: still no network');
-    });
+    }, timeout: _testTimeout);
   });
 
   group('custom loader', () {
@@ -420,7 +427,7 @@ void main() {
       final result = await runDetection(models).timeout(_noHang);
       expectEquivalent(result, bundledResult, 'custom');
       expect(requested.toSet(), detectionModels);
-    });
+    }, timeout: _testTimeout);
 
     test('a failing custom loader surfaces its own error', () async {
       final models = CatModels.custom(
@@ -430,7 +437,7 @@ void main() {
         runDetection(models).timeout(_noHang),
         throwsA(predicate((Object e) => '$e'.contains('custom loader failed'))),
       );
-    });
+    }, timeout: _testTimeout);
   });
 
   group('errors and host fallback', () {
@@ -453,7 +460,7 @@ void main() {
       );
       expect(error.message, contains('models.example.com'));
       expect(await models.isAvailable(testFile), isFalse, reason: 'not cached');
-    });
+    }, timeout: _testTimeout);
 
     test('an unreachable first host falls back to Hugging Face', () async {
       final fetcher = _CountingFetcher();
@@ -466,7 +473,7 @@ void main() {
       expect(fetcher.urls, hasLength(2));
       expect(fetcher.urls.first.host, '127.0.0.1');
       expect(fetcher.urls.last.host, 'huggingface.co');
-    });
+    }, timeout: _testTimeout);
 
     test('a 404 on the first host falls back to Hugging Face', () async {
       final fetcher = _CountingFetcher();
@@ -479,7 +486,7 @@ void main() {
       expect(fetcher.urls, hasLength(2));
       expect(fetcher.urls.first.host, 'raw.githubusercontent.com');
       expect(fetcher.urls.last.host, 'huggingface.co');
-    });
+    }, timeout: _testTimeout);
 
     test('an animal_detection file resolves to its own package host', () async {
       // The cat Hugging Face base stands for "Hugging Face": an included
@@ -497,7 +504,7 @@ void main() {
       expect(fetcher.urls, hasLength(2));
       expect(fetcher.urls.last.host, 'huggingface.co');
       expect(fetcher.urls.last.path, contains('animal_detection-models'));
-    });
+    }, timeout: _testTimeout);
 
     test('a file no configured host carries fails with notFound', () async {
       // The SuperAnimal files are on GitHub only.
@@ -505,7 +512,7 @@ void main() {
       final error = await _failure(models.load(testFile));
       expect(error.reason, ModelErrorReason.notFound);
       expect(error.file, testFile);
-    });
+    }, timeout: _testTimeout);
   });
 }
 

@@ -22,7 +22,7 @@ dependencies:
   animal_detection:
     git:
       url: https://github.com/hugocornellier/animal_detection.git
-      ref: a07affd24f0b814363df32ac84696b61240081a9
+      ref: 7dbb52c2f994207b32548365164c354a8c2125f7
   opencv_dart: ^2.2.2
   # Direct constraint so resolution can never fall back to a dartcv4 whose iOS
   # CMake hook hardcodes a 12.0 deployment target (rejected by Xcode 27).

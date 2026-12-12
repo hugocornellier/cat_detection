@@ -17,7 +17,7 @@ dependencies:
   animal_detection:
     git:
       url: https://github.com/hugocornellier/animal_detection.git
-      ref: a07affd24f0b814363df32ac84696b61240081a9
+      ref: 7dbb52c2f994207b32548365164c354a8c2125f7
   image_picker: ^1.2.1
   file_selector: ^1.1.0
   file_selector_macos: ^0.9.5
