@@ -7,10 +7,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:http/http.dart' as http;
-
 import 'model_errors.dart';
 import 'model_fetch.dart';
+import 'model_http.dart';
 import 'model_manifest.dart';
 import 'model_usage_scanner.dart';
 
@@ -26,11 +25,12 @@ const int cliExitUsage = 64;
 /// Runs `dart run <package>:download_models` with [arguments].
 ///
 /// [workingDirectory] is the app's root folder (default: the current
-/// folder). Returns the exit code.
+/// folder). [fetcher] performs every HTTP GET (default:
+/// [ModelFetcher.platform], `dart:io`). Returns the exit code.
 Future<int> runModelCli(
   List<String> arguments,
   ModelManifest manifest, {
-  http.Client? httpClient,
+  ModelFetcher? fetcher,
   StringSink? out,
   StringSink? err,
   String? workingDirectory,
@@ -110,7 +110,7 @@ Future<int> runModelCli(
     models = options.models;
   }
 
-  final fetcher = ModelFetcher(httpClient: httpClient, retryDelay: retryDelay);
+  final downloader = ModelDownloader(fetcher: fetcher, retryDelay: retryDelay);
   final folders = <String>{for (final name in models) folderOf(name)};
   if (outDir != null) folders.add(outDir);
   for (final folder in folders) {
@@ -147,7 +147,7 @@ Future<int> runModelCli(
       '${sources.isEmpty ? '(no host carries it)' : sources.first.uri}',
     );
     try {
-      final bytes = await fetcher.fetch(entry, sources);
+      final bytes = await downloader.fetch(entry, sources);
       await _writeAtomically(target, bytes);
       final where = severalFolders
           ? ' to ${_assetPath(cwd, folderOf(name))}/'
