@@ -14,13 +14,13 @@ dependencies:
     path: ../
   # Only for the model-loading test: animal_detection's own provider reads
   # the animal files cat_detection bundles and caches.
-  animal_detection: ^5.0.1
+  animal_detection: ^5.0.2
   image_picker: ^1.2.1
   file_selector: ^1.1.0
   file_selector_macos: ^0.9.5
   opencv_dart: ^2.2.2
   dartcv4: ^2.3.1
-  flutter_litert: ^4.4.0
+  flutter_litert: ^4.5.0
   camera: ^0.12.0
   camera_desktop: ^2.0.0
   sensors_plus: ^6.1.1
@@ -28,6 +28,16 @@ dependencies:
   path_provider: ^2.1.5
 
 dependency_overrides:
+  # CI only until flutter_litert 4.5.0 is on pub.dev; remove before publishing.
+  flutter_litert:
+    git:
+      url: https://github.com/hcornellier/flutter_litert.git
+      ref: 7a3143e91d18d5689f3143a5485035e9ea1c6823
+  # CI only until animal_detection 5.0.2 is on pub.dev; remove before publishing.
+  animal_detection:
+    git:
+      url: https://github.com/hugocornellier/animal_detection.git
+      ref: 7fe26b1d0642f7b8f02e7b4060cb24c5643ac88e
   video_player_avfoundation: 2.9.4
 
 dev_dependencies:

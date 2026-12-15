@@ -26,9 +26,9 @@ import 'package:animal_detection/src/model_loading/animal_detection_model_loadin
     as animal
     show AnimalModels, ModelFetcher, ModelFetchResponse;
 import 'package:cat_detection/src/model_loading/cat_detection_model_loading.dart';
-import 'package:cat_detection/src/model_loading/core/model_sha256.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_litert/model_loading.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:web/web.dart' as web;

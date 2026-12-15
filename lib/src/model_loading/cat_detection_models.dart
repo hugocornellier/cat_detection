@@ -2,11 +2,18 @@
 
 import 'package:flutter/foundation.dart';
 
-import 'core/model_errors.dart';
-import 'core/model_http.dart';
-import 'core/model_manifest.dart';
-import 'core/model_provider.dart';
+import 'package:flutter_litert/model_loading.dart';
 import 'cat_detection_model_manifest.dart';
+
+/// The model loading core this file was generated for.
+const String _generatedForCore = '3.3';
+
+bool _coreIsCompatible() => isModelLoadingCoreCompatible(major: 3, minor: 3);
+
+const String _coreMismatch =
+    'This package was generated for model loading core $_generatedForCore, '
+    'but the resolved flutter_litert has core $modelLoadingCoreVersion. '
+    'Upgrade flutter_litert.';
 
 /// A model file of cat_detection could not be loaded.
 ///
@@ -49,7 +56,8 @@ class CatModels extends ModelProvider {
   /// A missing file fails with [ModelErrorReason.notBundled]; the network is
   /// never used.
   CatModels.bundled({super.directory, super.bundle})
-    : super.bundled(catDetectionModelManifest);
+    : assert(_coreIsCompatible(), _coreMismatch),
+      super.bundled(catDetectionModelManifest);
 
   /// Downloads each file on first use, checks its SHA-256 and caches it.
   ///
@@ -63,6 +71,9 @@ class CatModels extends ModelProvider {
   /// [fetcher] performs every HTTP GET, to use the app's own HTTP stack
   /// (default: [ModelFetcher.platform]: `dart:io` natively, the browser's
   /// `fetch` on the web).
+  /// [headerTimeout] (default: [timeout]) is the longest wait for a host's
+  /// response headers. On the web, [onCacheWriteFailed] receives a file the
+  /// browser refused to store; it then stays in memory for this page only.
   CatModels.download({
     super.hosts,
     super.allowedModels,
@@ -70,7 +81,10 @@ class CatModels extends ModelProvider {
     super.attemptsPerHost,
     super.timeout,
     super.fetcher,
-  }) : super.download(catDetectionModelManifest);
+    super.headerTimeout,
+    super.onCacheWriteFailed,
+  }) : assert(_coreIsCompatible(), _coreMismatch),
+       super.download(catDetectionModelManifest);
 
   /// Uses the bundled copy of a file when the app has one (see
   /// [CatModels.bundled]) and downloads the others (see
@@ -84,13 +98,17 @@ class CatModels extends ModelProvider {
     super.attemptsPerHost,
     super.timeout,
     super.fetcher,
-  }) : super.bundledThenDownload(catDetectionModelManifest);
+    super.headerTimeout,
+    super.onCacheWriteFailed,
+  }) : assert(_coreIsCompatible(), _coreMismatch),
+       super.bundledThenDownload(catDetectionModelManifest);
 
   /// Gets every file from [load] (the app's own storage, server or
   /// authentication). The bytes are used as returned, without a SHA-256
   /// check.
   CatModels.custom(Future<Uint8List> Function(String file) load)
-    : super.custom(catDetectionModelManifest, load);
+    : assert(_coreIsCompatible(), _coreMismatch),
+      super.custom(catDetectionModelManifest, load);
 
   /// Every model file cat_detection can load, with its size, SHA-256 and
   /// hosts.
