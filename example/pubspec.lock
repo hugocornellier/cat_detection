@@ -4,11 +4,12 @@ packages:
   animal_detection:
     dependency: "direct main"
     description:
-      name: animal_detection
-      sha256: "694dfc71e8fe11da83e565d1be3bab86ab796beddb9ffd31be5ddb5b0763f73e"
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.1"
+      path: "."
+      ref: "7fe26b1d0642f7b8f02e7b4060cb24c5643ac88e"
+      resolved-ref: "7fe26b1d0642f7b8f02e7b4060cb24c5643ac88e"
+      url: "https://github.com/hugocornellier/animal_detection.git"
+    source: git
+    version: "5.0.2"
   args:
     dependency: transitive
     description:
@@ -87,7 +88,7 @@ packages:
       path: ".."
       relative: true
     source: path
-    version: "5.0.1"
+    version: "5.0.2"
   change_case:
     dependency: transitive
     description:
@@ -269,11 +270,12 @@ packages:
   flutter_litert:
     dependency: "direct main"
     description:
-      name: flutter_litert
-      sha256: "2993089685f513bb18d35ff59fc4f522cf8e43c75b5f15f34455b436ede47df7"
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.4.0"
+      path: "."
+      ref: "7a3143e91d18d5689f3143a5485035e9ea1c6823"
+      resolved-ref: "7a3143e91d18d5689f3143a5485035e9ea1c6823"
+      url: "https://github.com/hcornellier/flutter_litert.git"
+    source: git
+    version: "4.5.0"
   flutter_plugin_android_lifecycle:
     dependency: transitive
     description:
