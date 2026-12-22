@@ -2,6 +2,7 @@
 
 * Requires dartcv4 2.3.3 or newer, which fixes a rare random crash in OpenCV
   calls such as resize (memory freed too early, opencv_dart issue #464).
+* Requires animal_detection 5.0.3, which has the same dartcv4 requirement.
 * Apps whose `pubspec.lock` holds an older dartcv4 get the fix with
   `flutter pub upgrade`. No API change.
 

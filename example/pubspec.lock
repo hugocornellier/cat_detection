@@ -5,10 +5,10 @@ packages:
     dependency: "direct main"
     description:
       name: animal_detection
-      sha256: "4f87a83003a30e78e554219955822db727e93ba437d4ef3e89f80183f23cf3f1"
+      sha256: "2102c1a9e22dfa99022dc9e65aa5ac8f810d0380534993ca19ea2ea2c4451717"
       url: "https://pub.dev"
     source: hosted
-    version: "5.0.2"
+    version: "5.0.3"
   args:
     dependency: transitive
     description:

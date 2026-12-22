@@ -21,8 +21,8 @@ dependencies:
     sdk: flutter
   # 5.0.2 is the first animal_detection on flutter_litert's model loading
   # core (3.3), the one this package uses, so the shared animal files land in
-  # one cache folder.
-  animal_detection: ^5.0.2
+  # one cache folder. 5.0.3 is the first that needs dartcv4 2.3.3 (see below).
+  animal_detection: ^5.0.3
   opencv_dart: ^2.2.2
   # Direct constraint that sets the oldest dartcv4 an app can get; no Dart
   # source imports it. 2.3.3 is the floor because releases before 2.3.2 have a
