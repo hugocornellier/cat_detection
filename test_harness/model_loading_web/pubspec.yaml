@@ -14,7 +14,8 @@ dependencies:
     sdk: flutter
   cat_detection:
     path: ../../
-  animal_detection: ^5.0.1
+  animal_detection: ^5.0.2
+  flutter_litert: ^4.5.0
 
 dev_dependencies:
   flutter_lints: ^6.0.0
