@@ -212,8 +212,11 @@ jobs:
             # Flutter desktop integration tests may exit non-zero even when
             # all tests pass (app process teardown issue). Check the actual
             # test output instead of relying on the exit code alone.
-            if echo "$OUTPUT" | grep -q "Some tests failed" || \
-               ! echo "$OUTPUT" | grep -qE "tests? passed"; then
+            # Require a non-zero pass count and no failure marker: the GitHub
+            # reporter prints "0 tests passed, 1 failed." for a file that never
+            # built, and never prints "Some tests failed".
+            if grep -qaiE "((^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" <<< "$OUTPUT" || \
+               ! grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" <<< "$OUTPUT"; then
               FAILED+=("$f")
               echo "::error::FAILED: $f"
             fi
@@ -489,6 +492,10 @@ jobs:
       - name: Run integration tests on Android emulator (attempt 1)
         id: android1
         continue-on-error: true
+        # On a retry the app is already built, so it starts soon after the
+        # emulator booted, and a launch then sometimes never reports back.
+        # Normal attempts take up to 20 minutes.
+        timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -503,21 +510,30 @@ jobs:
           # output instead of relying on the exit code.
           script: |
             flutter test integration_test/ -d emulator-5554 2>&1 | tee "$RUNNER_TEMP/android.log"
-            grep -q "Some tests failed" "$RUNNER_TEMP/android.log"; status=$?; case "$status" in 0) exit 1 ;; 1) exit 0 ;; *) exit "$status" ;; esac
+            if grep -qaiE "((^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$RUNNER_TEMP/android.log"; then exit 1; fi
+            grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$RUNNER_TEMP/android.log"
 
       # A corrupt NDK download ("Archive is not a ZIP archive") leaves a broken
       # NDK folder that fails every later Gradle build, so a plain retry fails
       # the same way. Purge it first, as flutter_litert's CI does, so the retry
       # downloads a clean copy.
-      - name: Purge Android NDK before retry (attempt 2)
+      # An attempt that reached its time limit also leaves its emulator and adb
+      # server running, and the next one would find the old emulator-5554. Stop
+      # them, as flutter_litert's CI does.
+      - name: Purge Android NDK and stop the old emulator before retry (attempt 2)
         continue-on-error: true
         if: steps.android1.outcome == 'failure'
-        run: rm -rf "$ANDROID_HOME"/ndk/* "$ANDROID_HOME"/.temp
+        run: |
+          rm -rf "$ANDROID_HOME"/ndk/* "$ANDROID_HOME"/.temp
+          pkill -9 -f qemu-system || true
+          timeout -k 5 30 "$ANDROID_HOME/platform-tools/adb" kill-server || true
+          pkill -9 -x adb || true
 
       - name: Run integration tests on Android emulator (attempt 2)
         id: android2
         continue-on-error: true
         if: steps.android1.outcome == 'failure'
+        timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -532,15 +548,21 @@ jobs:
           # output instead of relying on the exit code.
           script: |
             flutter test integration_test/ -d emulator-5554 2>&1 | tee "$RUNNER_TEMP/android.log"
-            grep -q "Some tests failed" "$RUNNER_TEMP/android.log"; status=$?; case "$status" in 0) exit 1 ;; 1) exit 0 ;; *) exit "$status" ;; esac
+            if grep -qaiE "((^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$RUNNER_TEMP/android.log"; then exit 1; fi
+            grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$RUNNER_TEMP/android.log"
 
-      - name: Purge Android NDK before retry (attempt 3)
+      - name: Purge Android NDK and stop the old emulator before retry (attempt 3)
         continue-on-error: true
         if: steps.android1.outcome == 'failure' && steps.android2.outcome == 'failure'
-        run: rm -rf "$ANDROID_HOME"/ndk/* "$ANDROID_HOME"/.temp
+        run: |
+          rm -rf "$ANDROID_HOME"/ndk/* "$ANDROID_HOME"/.temp
+          pkill -9 -f qemu-system || true
+          timeout -k 5 30 "$ANDROID_HOME/platform-tools/adb" kill-server || true
+          pkill -9 -x adb || true
 
       - name: Run integration tests on Android emulator (attempt 3)
         if: steps.android1.outcome == 'failure' && steps.android2.outcome == 'failure'
+        timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
@@ -555,7 +577,8 @@ jobs:
           # output instead of relying on the exit code.
           script: |
             flutter test integration_test/ -d emulator-5554 2>&1 | tee "$RUNNER_TEMP/android.log"
-            grep -q "Some tests failed" "$RUNNER_TEMP/android.log"; status=$?; case "$status" in 0) exit 1 ;; 1) exit 0 ;; *) exit "$status" ;; esac
+            if grep -qaiE "((^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" "$RUNNER_TEMP/android.log"; then exit 1; fi
+            grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" "$RUNNER_TEMP/android.log"
 
   integration-linux:
     name: Integration Linux (${{ matrix.flutter-channel }})
@@ -659,8 +682,11 @@ jobs:
             # Flutter desktop integration tests may exit non-zero even when
             # all tests pass (app process teardown issue). Check the actual
             # test output instead of relying on the exit code alone.
-            if echo "$OUTPUT" | grep -q "Some tests failed" || \
-               ! echo "$OUTPUT" | grep -qE "tests? passed"; then
+            # Require a non-zero pass count and no failure marker: the GitHub
+            # reporter prints "0 tests passed, 1 failed." for a file that never
+            # built, and never prints "Some tests failed".
+            if grep -qaiE "((^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" <<< "$OUTPUT" || \
+               ! grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" <<< "$OUTPUT"; then
               FAILED+=("$f")
               echo "::error::FAILED: $f"
             fi
@@ -801,8 +827,11 @@ jobs:
             # Flutter desktop integration tests may exit non-zero even when
             # all tests pass (app process teardown issue). Check the actual
             # test output instead of relying on the exit code alone.
-            if echo "$OUTPUT" | grep -q "Some tests failed" || \
-               ! echo "$OUTPUT" | grep -qE "tests? passed"; then
+            # Require a non-zero pass count and no failure marker: the GitHub
+            # reporter prints "0 tests passed, 1 failed." for a file that never
+            # built, and never prints "Some tests failed".
+            if grep -qaiE "((^|[^0-9])0 tests? passed|[1-9][0-9]* tests? failed|some tests failed|passed, [1-9][0-9]* failed)" <<< "$OUTPUT" || \
+               ! grep -qaE "([1-9][0-9]* tests? passed|All tests passed)" <<< "$OUTPUT"; then
               FAILED+=("$f")
               echo "::error::FAILED: $f"
             fi
