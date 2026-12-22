@@ -230,10 +230,12 @@ void main() {
       },
     );
 
+    // The first detection of the run. On a slow Windows runner it can pass the
+    // default 30 s test timeout, which would fire before _noHang.
     test('detection works with the bundled models', () async {
       bundledResult = await runDetection(CatModels.bundled()).timeout(_noHang);
       expectBaseline(bundledResult!);
-    });
+    }, timeout: const Timeout(Duration(minutes: 5)));
 
     test('the default (no models argument) is the bundled mode', () async {
       final result = await runDetection(null).timeout(_noHang);
