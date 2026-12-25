@@ -296,22 +296,23 @@ class CatDetectorCore {
     if (!_isInitialized) {
       throw StateError('CatDetector not initialized. Call initialize() first.');
     }
+    // Only a failed decode means "no image, so no cats". An error from the
+    // models must reach the caller: an empty list would look like a real answer.
+    final cv.Mat mat;
     try {
-      final mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
-      if (mat.isEmpty) {
-        return <Cat>[];
-      }
-      try {
-        return await detectFromMat(
-          mat,
-          imageWidth: mat.cols,
-          imageHeight: mat.rows,
-        );
-      } finally {
-        mat.dispose();
-      }
-    } catch (e) {
+      mat = cv.imdecode(imageBytes, cv.IMREAD_COLOR);
+    } catch (_) {
       return <Cat>[];
+    }
+    try {
+      if (mat.isEmpty) return <Cat>[];
+      return await detectFromMat(
+        mat,
+        imageWidth: mat.cols,
+        imageHeight: mat.rows,
+      );
+    } finally {
+      mat.dispose();
     }
   }
 

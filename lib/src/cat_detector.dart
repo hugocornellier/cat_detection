@@ -411,6 +411,9 @@ class CatDetector {
   ///
   /// Decoding and inference both happen in the background isolate.
   ///
+  /// Returns an empty list when the bytes cannot be decoded as an image or no
+  /// cats are found. An error from the models is thrown, not hidden.
+  ///
   /// Throws [StateError] if called before [initialize].
   Future<List<Cat>> detect(Uint8List imageBytes) async {
     final worker = _requireWorker();
