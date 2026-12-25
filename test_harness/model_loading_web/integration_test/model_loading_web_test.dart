@@ -42,6 +42,9 @@ const String bundledFile = 'superanimal_ssdlite_float16.tflite';
 /// Face).
 const String downloadFile = 'cat_face_localizer.tflite';
 
+/// A second file it downloads (on GitHub and Hugging Face).
+const String secondFile = 'cat_face_landmarks_full.tflite';
+
 /// An animal_detection file on animal_detection's Hugging Face repository.
 const String classifierFile = 'species_classifier_float16.tflite';
 
@@ -193,7 +196,7 @@ void main() {
         attemptsPerHost: _attempts,
         fetcher: fetcher,
       );
-      final names = [bundledFile, downloadFile];
+      final names = [secondFile, downloadFile];
       expect(await models.missing(names), names);
 
       final events = <ModelDownloadProgress>[];
@@ -224,11 +227,11 @@ void main() {
 
       // Served from the browser cache: a fetcher that throws is never used.
       final offline = CatModels.download(fetcher: _ThrowingFetcher());
-      expectVerified(bundledFile, await offline.load(bundledFile));
+      expectVerified(secondFile, await offline.load(secondFile));
       expectVerified(downloadFile, await offline.load(downloadFile));
 
-      await models.remove(bundledFile);
-      expect(await models.isAvailable(bundledFile), isFalse);
+      await models.remove(secondFile);
+      expect(await models.isAvailable(secondFile), isFalse);
       expect(await models.isAvailable(downloadFile), isTrue);
       // clearCache removes only the cat model entries: another entry in the
       // same Cache Storage cache stays, and so do animal_detection's files.
@@ -280,12 +283,12 @@ void main() {
         fetcher: fetcher,
       );
       final results = await Future.wait([
-        models.load(bundledFile),
-        models.load(bundledFile),
+        models.load(downloadFile),
+        models.load(downloadFile),
       ]).timeout(_noHang);
-      expect(fetcher.downloads, [bundledFile]);
+      expect(fetcher.downloads, [downloadFile]);
       for (final bytes in results) {
-        expectVerified(bundledFile, bytes);
+        expectVerified(downloadFile, bytes);
       }
     }, timeout: _networkTimeout);
   });
