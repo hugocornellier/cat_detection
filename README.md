@@ -516,12 +516,13 @@ Other errors:
 | Exception | When |
 |-----------|------|
 | `ArgumentError` | A name that is not a file of the package (in `allowedModels`, `load`, `missing`, `download`, `isAvailable` or `remove`), or `attemptsPerHost` below 1 or a `timeout` that is not positive. |
-| `StateError` | A detection call before `initialize()`, or a model or image processing error during detection (the message holds the original error). |
+| `StateError` | A detection call before `initialize()`, an image that cannot be decoded or used, or a model or image processing error during detection (the message holds the original error). |
 
-`detect()` returns an empty list when no cats are found or the bytes are not an
-image it can decode. Any other error during detection is thrown. In a loop over
-many images or camera frames, catch it per image: the detector stays usable for
-the next one.
+`detect()` returns an empty list when no cats are found. Every error during
+detection is thrown, including bytes that cannot be decoded and images that are
+too small or too thin (a side under 2 pixels, or one side over 400 times the
+other). In a loop over many images or camera frames, catch it per image: the
+detector stays usable for the next one.
 
 ### Platform notes for runtime downloads
 

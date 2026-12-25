@@ -526,14 +526,12 @@ void main() {
       await detector.dispose();
     });
 
-    testWidgets('should return empty list for invalid bytes', (tester) async {
+    testWidgets('should throw StateError for invalid bytes', (tester) async {
       final detector = CatDetector();
       await detector.initialize();
 
       final invalidBytes = Uint8List.fromList([0, 1, 2, 3, 4, 5]);
-      final results = await detector.detect(invalidBytes);
-
-      expect(results, isEmpty);
+      await expectLater(detector.detect(invalidBytes), throwsStateError);
 
       await detector.dispose();
     });
@@ -628,23 +626,20 @@ void main() {
   // ---------------------------------------------------------------------------
 
   group('CatDetector - Error Recovery', () {
-    testWidgets('should recover after empty-result input (1x1 black image)', (
+    testWidgets('should recover after an unusable image (1x1 black image)', (
       tester,
     ) async {
       final detector = CatDetector();
       await detector.initialize();
 
-      // A 1x1 black Mat is valid but produces no detections.
       final tiny = cv.Mat.zeros(1, 1, cv.MatType.CV_8UC3);
-      final emptyResults = await detector.detectFromMat(
-        tiny,
-        imageWidth: 1,
-        imageHeight: 1,
+      await expectLater(
+        detector.detectFromMat(tiny, imageWidth: 1, imageHeight: 1),
+        throwsStateError,
       );
       tiny.dispose();
-      expect(emptyResults, isNotNull);
 
-      // Should work normally after a no-detection run.
+      // Should work normally after the error.
       final ByteData data = await rootBundle.load(_catImagePath);
       final Uint8List bytes = data.buffer.asUint8List();
       final mat = cv.imdecode(bytes, cv.IMREAD_COLOR);
