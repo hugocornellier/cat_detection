@@ -292,6 +292,9 @@ class CatDetectorCore {
   }
 
   /// Detects cats in an image from raw bytes.
+  ///
+  /// Returns an empty list when the bytes cannot be decoded or no cats are found.
+  /// An error from the models is thrown.
   Future<List<Cat>> detect(Uint8List imageBytes) async {
     if (!_isInitialized) {
       throw StateError('CatDetector not initialized. Call initialize() first.');
